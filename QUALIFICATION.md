@@ -1,3 +1,19 @@
+# Rivet 0.6.0 preview file types
+
+The 1,478,656-byte x64 executable passed 22 regular Rust tests, the Win32 UI script and all ten icon sizes. The opt-in clipboard and standalone benchmark tests were skipped.
+
+- The native dialog exposes 45 extensions in four groups. Tests clicked the Office heading, individual boxes and all three presets. Turning TXT off in a temporary window cleared text in both open windows. Cancel left exclusions unchanged. Re-enabling TXT restored the current previews. Excluding JPG left JPEG enabled after restart. Reset selected every type.
+- A separate portable profile selected All except Office, enabled only DOCX within Office and restarted. The three synthetic files had the Internet zone marker. DOCX reached the origin block. Excluded PPTX and XLSX showed the disabled message and details after 50 and 34 ms respectively. These are single UI observations on a VM. Native Office rendering was verified in 0.5.0 and was not remeasured in this test.
+- Folder and preview dividers, tabs, favourites, saved geometry, locked defaults, secondary windows, Ctrl+wheel and all eight views with 20,000 files passed. These tests ran at 96 DPI.
+
+| Release measurement | Result |
+| --- | --- |
+| Warm ready, five launches | 240, 239, 243, 223, 227 ms. Median 239 ms |
+| Idle, preview closed | 2.96 MiB private working set, 0 ms CPU recorded over five seconds |
+| 20,000 local files | 383 ms enumeration, 541 ms launch to ready |
+| Cached filter, first subset / complete | 62 / 91 ms |
+| Recursive wildcard, first subset / complete | 3 / 352 ms including provisional results. All 20,000 entries checked |
+
 # Rivet 0.5.0 native Office previews
 
 The 1,444,352-byte x64 executable passed 20 regular Rust tests and the Windows UI and icon checks. The dedicated clipboard and standalone benchmark tests stayed opt-in. No work documents were used.
