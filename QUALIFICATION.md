@@ -1,4 +1,21 @@
-# Rivet 0.1.0 qualification
+# Rivet 0.2.0 qualification
+
+The 927,232-byte x64 release passed 14 automated tests and the Windows UI qualification script. The two opt-in tests for isolated clipboard access and the standalone worker benchmark were excluded. The UI run used synthetic fixtures on the same Windows 11 environment as the earlier build.
+
+| Release check | Result |
+| --- | --- |
+| Warm startup to ready, five runs | 125, 113, 110, 106 and 135 ms rounded. Median 113 ms |
+| Idle private working set | 1.97 MiB |
+| Idle CPU over five seconds | 0 ms recorded at process timer resolution |
+| 20,000 files | 80 ms reported by Rivet, 167 ms launch to ready |
+| Cached filter, first / complete | 39 / 52 ms |
+| Recursive wildcard, first / complete | 109 / 135 ms |
+
+The first launch of the fresh copy took 1,074 ms. Both queries found all 200 matches. Five consecutive suites passed after the shortcut test switched from setting thread keyboard state to injecting the modifiers directly into the key dispatcher. That test covers shortcut handling and native tab controls but does not exercise the physical keyboard. The test sent mouse-button messages over the list, tree and search box, checked that Quick Launch and Favourites persist independently, selected 32 px through User Preferences, restarted and verified the setting. Locked layout and secondary window tests passed again. The control test also verified shortcut context-menu routing. Settings tests cover migration from v0.1, customised icon and colour, separate font choices and preservation of a subsequently resized cloud column.
+
+Visually checked the native preferences dialog, 16 and 32 px icons, different interface and file-list fonts, registered file-type icons and the three availability icons with synthetic attribute flags. Physical mouse hardware, individual provider integrations and every combination of fonts and DPI were not exercised. No assertion of live cloud sync status is made.
+
+## Earlier measurements for Rivet 0.1.0
 
 Windows 11 x64, build 26200. Rust 1.101.0, x86_64-pc-windows-gnullvm, release profile. All filesystem fixtures were synthetic. These results describe this VM and run only.
 
@@ -20,7 +37,7 @@ The PowerShell harness measures from setting the edit field through the control 
 
 A separate optimised worker run measured enumeration at 5.25 ms to first batch and 29.42 ms total. Cached partial name matching took 0.13 / 1.43 ms. A recursive wildcard took 4.32 / 31.72 ms with disk fallback. A scan stopped after its first batch and disconnected in 0.056 ms. The local Search provider returned access denied, so there is no indexed latency claim.
 
-## Coverage
+### 0.1.0 coverage
 
 - 13 automated tests passed. Two opt-in tests are excluded from the default suite. The release benchmark passed separately. The isolated live clipboard test could not create a private Windows station in this sandbox. No existing clipboard data was replaced for the test.
 - The tab test drove real controls, Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+Tab in both directions, Ctrl+C/X/V, in-memory DROPFILES decoded by Windows, and real Shell copy and move. Explorer and other applications were not end-to-end clipboard tested.

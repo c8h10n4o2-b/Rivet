@@ -1642,10 +1642,10 @@ impl App {
         }
     }
     fn keys(&mut self, m: &MSG) -> bool {
+        self.dispatch_key(m, key(VK_CONTROL), key(VK_MENU), key(VK_SHIFT))
+    }
+    fn dispatch_key(&mut self, m: &MSG, ctrl: bool, alt: bool, shift: bool) -> bool {
         let k = m.wParam as u16;
-        let ctrl = key(VK_CONTROL);
-        let alt = key(VK_MENU);
-        let shift = key(VK_SHIFT);
         let editbox = m.hwnd == self.c[ADDR] || m.hwnd == self.c[QUERY];
         let id = match k {
             VK_ESCAPE => {
@@ -2247,21 +2247,18 @@ fn tabs_and_transfers() {
         }
     }
     fn chord(a: &mut App, k: u16, shift: bool) {
-        let mut state = [0u8; 256];
-        state[VK_CONTROL as usize] = 128;
-        if shift {
-            state[VK_SHIFT as usize] = 128
-        }
-        unsafe { assert_ne!(SetKeyboardState(state.as_ptr()), 0) }
-        assert!(a.keys(&MSG {
-            hwnd: a.c[LIST],
-            message: WM_KEYDOWN,
-            wParam: k as _,
-            ..Default::default()
-        }));
-        unsafe {
-            SetKeyboardState([0u8; 256].as_ptr());
-        }
+        // Inject the chord into the real dispatcher without altering the keyboard queue.
+        assert!(a.dispatch_key(
+            &MSG {
+                hwnd: a.c[LIST],
+                message: WM_KEYDOWN,
+                wParam: k as _,
+                ..Default::default()
+            },
+            true,
+            false,
+            shift
+        ));
         settle(a)
     }
     clipboard::FIXTURE.set(Some((vec![], false)));
@@ -2375,6 +2372,10 @@ fn tabs_and_transfers() {
         a.command(ADD_QUICK);
         assert_eq!(a.quick.len(), n + 1);
         assert_eq!(a.view.shortcuts[n].path, other);
+        // A real button forwards the right-click notification to the parent.
+        send(a.quick[n], WM_CONTEXTMENU, a.quick[n] as _, -1);
+        let menu = QUEUE.with_borrow_mut(|q| q.pop_back());
+        assert!(matches!(menu,Some((_,Event::Custom(id))) if id==QUICK+n));
         a.command(BACK);
         settle(&mut a);
         a.command(QUICK + n);

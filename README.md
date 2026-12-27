@@ -1,4 +1,4 @@
-# Rivet 0.1.0
+# Rivet 0.2.0
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
 
@@ -22,6 +22,15 @@ Open a second tab with Ctrl+T. Press Ctrl+L to type a folder or UNC path. Select
 Drag files to another tab or to a list in another Ctrl+N window. Copy is the default. Hold Shift to move and confirm the destination. External file drops into Rivet copy. Dragging out to another application or across independent processes is unsupported. Use the clipboard there.
 
 F2 and New Folder use the address field. Press Enter to apply or Escape to cancel. A batch adds a three-digit number to the base name and retains file extensions. It stops on a conflict and leaves earlier successful changes in place. Properties and Open With act on the first selection. The context menu contains Rivet commands, without third-party Shell extensions. F5 rereads external changes.
+
+## Personalise Rivet
+
+Open **☰ → User Preferences** or press **Ctrl+,**. Choose separate interface and file-list fonts (8–24 pt), including weight and italic styles. Select 16, 20, 24, 28 or 32 logical pixels for toolbar icons. Windows scales these sizes for the display. Reset defaults changes fonts and toolbar preferences and keeps your shortcuts.
+
+- **Quick Launch** is the row directly below the address bar. The folder-plus button pins or unpins the current folder. Right-click a shortcut to change its icon or colour, move it, remove it or open it in a new tab. Choose from 14 symbols, eight preset colours or the Windows colour picker. These settings affect Rivet's shortcuts only. Click the overflow menu to open a hidden shortcut or right-click it to customise one.
+- **Favourites** has its own collapsible group in the tree. Use the star menu to add or remove the current folder. Favourites and Quick Launch are independent.
+- Mouse buttons 4 and 5 follow the active tab's back and forward history. Use Up for the parent.
+- File-type icons come from Windows associations. Unknown types may retain a generic icon. The compact cloud column shows a blue cloud for online-only files, an outlined green tick for local copies and a filled green tick for pinned items. Blank means no recognised availability flag. Alt+P also shows the text. The icons indicate local availability, not a provider's live sync health.
 
 ## Layout
 

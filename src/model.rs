@@ -162,6 +162,8 @@ impl Layout {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Config {
+    #[serde(default)]
+    pub version: u32,
     pub preferences: Preferences,
     pub shortcuts: Vec<Shortcut>,
     pub layout: Layout,
@@ -177,6 +179,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            version: 2,
             preferences: Preferences::default(),
             shortcuts: standard_shortcuts(),
             layout: Layout::default(),
@@ -211,10 +214,11 @@ impl Config {
             q.color &= 0xffffff;
         }
         let l = &mut s.layout;
-        if l.columns[4] == 120 {
+        if s.version < 2 && l.columns[4] == 120 {
             l.columns[4] = 44;
             l.column_px[4] = (44 * l.source_dpi.clamp(0, 960) + 48) / 96;
         }
+        s.version = s.version.max(2);
         l.tree = l.tree.clamp(90, 1400);
         l.sort = l.sort.min(5);
         l.columns = l.columns.map(|v| v.clamp(0, 4000));
@@ -312,6 +316,42 @@ mod tests {
         assert_eq!(t.path, home());
         t.history(true);
         assert_eq!(t.path, Path::new(r"C:\abc"))
+    }
+    #[test]
+    fn legacy_and_personalisation() {
+        let p = std::env::temp_dir().join(format!("rivet-prefs-{}.json", std::process::id()));
+        let mut original = Config::default();
+        original.layout.columns[4] = 120;
+        original.layout.source_dpi = 144;
+        let mut data = serde_json::to_value(original).unwrap();
+        for key in ["preferences", "shortcuts", "version"] {
+            data.as_object_mut().unwrap().remove(key);
+        }
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .write_all(&serde_json::to_vec(&data).unwrap())
+            .unwrap();
+        let mut s = Config::read(&p).unwrap();
+        assert_eq!(s.layout.columns[4], 44);
+        assert_eq!(s.layout.column_px[4], 66);
+        assert_eq!(s.shortcuts.len(), 5);
+        s.shortcuts[0].icon = 7;
+        s.shortcuts[0].color = 0x654321;
+        s.preferences.size = 32;
+        s.preferences.interface.name = "Arial".into();
+        s.preferences.list.points = 14;
+        s.layout.columns[4] = 120;
+        s.layout.column_px[4] = 180;
+        s.locked = true;
+        s.save(&p, Layout::default(), false).unwrap();
+        let restored = Config::read(&p).unwrap();
+        assert_eq!(restored.layout.columns[4], 120);
+        assert_eq!(s.preferences, restored.preferences);
+        assert_eq!(s.shortcuts, restored.shortcuts);
+        fs::remove_file(p).unwrap()
     }
     #[test]
     fn persistence() {

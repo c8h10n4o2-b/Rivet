@@ -10,6 +10,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Probe {
+public static IntPtr Dialog(int id){IntPtr h=IntPtr.Zero;int p;while((h=FindWindowEx(IntPtr.Zero,h,"#32770","User Preferences"))!=IntPtr.Zero){GetWindowThreadProcessId(h,out p);if(p==id)return h;}return IntPtr.Zero;}
 [DllImport("kernel32.dll",SetLastError=true)]static extern bool K32GetProcessMemoryInfo(IntPtr h, [Out] ulong[] buffers, int cb);
 public static ulong PrivateWS(IntPtr h){ulong[] a=new ulong[12];if(!K32GetProcessMemoryInfo(h,a,96))throw new System.ComponentModel.Win32Exception();return a[10];}
 [DllImport("user32")] public static extern bool IsZoomed(IntPtr h);
@@ -78,6 +79,24 @@ try{
  }
  Write-Host 'Testing primary, secondary, lock and restart'
  Start-RivetTest $small
+ $address=[Probe]::GetDlgItem($h,21)
+ Send-RivetCmd $h 12
+ Assert-Result ([Probe]::Text($address) -eq $base) 'Up navigation'
+ foreach($step in @(@(24,1,$small),@(25,2,$base),@(22,1,$small))){
+  [void][Probe]::PostMessage([Probe]::GetDlgItem($h,$step[0]),0x20c,($step[1] -shl 16),0)
+  Start-Sleep -Milliseconds 160
+  Assert-Result ([Probe]::Text($address) -eq $step[2]) "Mouse navigation over control $($step[0])"
+ }
+ Send-RivetCmd $h 49
+ Send-RivetCmd $h 30
+ Assert-Result ([Probe]::GetDlgItem($h,1005) -ne 0) 'Missing Quick Launch button'
+ Send-RivetCmd $h 66
+ $dialog=[Probe]::Dialog($procR.Id)
+ Assert-Result ($dialog -ne 0) 'Preferences missing'
+ [void][Probe]::SendMessage([Probe]::GetDlgItem($dialog,114),334,4,0)
+ Send-RivetCmd $dialog 1
+ $saved=Get-Content "$base\rivet.json" -Raw | ConvertFrom-Json
+ Assert-Result ($saved.preferences.size -eq 32 -and $saved.shortcuts.Count -eq 6 -and $saved.favourites.Count -eq 1) 'Preferences not saved'
  [void][Probe]::MoveWindow($h,120,90,936,612,$true)
  Send-RivetCmd $h 44
  Send-RivetCmd $h 45
@@ -92,6 +111,14 @@ try{
  Start-RivetTest ''
  Assert-Result ((Get-RivetRect $h) -eq '120,90,936,612') 'Geometry mismatch'
  Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($h,23),4868,0,0) -eq 2) 'Tab count mismatch'
+ Assert-Result ([Probe]::GetDlgItem($h,1005) -ne 0) 'Shortcut not restored'
+ Send-RivetCmd $h 66
+ $dialog=[Probe]::Dialog($procR.Id)
+ Assert-Result ($dialog -ne 0) 'Preferences missing after restart'
+ $selected=[int][Probe]::SendMessage([Probe]::GetDlgItem($dialog,114),327,0,0)
+ Send-RivetCmd $dialog 116
+ Send-RivetCmd $dialog 1
+ Assert-Result ($selected -eq 4) 'Toolbar size not restored'
  Send-RivetCmd $h 45
  [void][Probe]::ShowWindow($h,3)
  Close-RivetTest
