@@ -527,8 +527,13 @@ pub fn start_notifying(
                 r"No visible shares • Try a full \\server\share path".into()
             } else {
                 format!(
-                    "Server • {n} visible share{}",
-                    if n == 1 { "" } else { "s" }
+                    "Server • {n} visible share{}{}",
+                    if n == 1 { "" } else { "s" },
+                    if cache.is_some() {
+                        " • Cached · F5 to refresh"
+                    } else {
+                        ""
+                    }
                 )
             }
         } else if deep {

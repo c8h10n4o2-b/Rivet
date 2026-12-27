@@ -1,4 +1,4 @@
-# Rivet 0.7.2
+# Rivet 0.7.3
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
 
@@ -7,6 +7,8 @@ Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsi
 Press **Ctrl+L**, type `\\server` or `\\server\` and press **Enter** to browse visible disk shares. Type part of a share name in the search box to filter the list. Double-click a share to open it. **Alt+Up** at a share root returns to the server. To search inside files or across subfolders, open a share first.
 
 If Windows blocks share listing or the share is hidden, enter the full path directly, for example `\\server\share\folder`. Rivet uses your Windows session and shows listing errors in the status bar. While viewing a server, use **Ctrl+Shift+C** to copy a selected share's path.
+
+Rivet reuses successful server share lists for up to 30 seconds when you return to a server. **F5** clears the window's recent listings and requests fresh data. Opening an ordinary folder still reads its current contents.
 
 ## Start here
 
@@ -60,6 +62,8 @@ Open **☰ → User Preferences** or press **Ctrl+,**. Choose separate interface
 - File-type icons come from Windows associations. Unknown types may retain a generic icon. The compact cloud column shows a blue cloud for online-only files, an outlined green tick for local copies and a filled green tick for pinned items. Blank means no recognised availability flag. Alt+P also shows the text. The blue cloud in the column heading identifies Availability. The icons in each row indicate local availability. Provider sync health is separate.
 
 ## Layout
+
+The folder tree follows the active tab. It expands the path, selects the folder and scrolls it into view. A direct address can show just the route to the folder. Rivet fills in nearby folders from recent listings to avoid reading each parent over the network. Expand a branch manually to browse it.
 
 Drag the dotted vertical grip between the folder browser and file list to resize the tree. Double-click the divider to reset it to 216 logical pixels. The current width is saved when you close the primary window unless the default layout is locked. Resize or reorder the column headers and use the menu to toggle individual columns. Choose **Save as Default Layout** then **Lock default layout** to keep those dimensions. **Restore last tabs** remains independent. With restoration off, startup uses the explicitly saved tabs or Home. A pinned tab resists normal closure. Tab paths and pins persist, while queries, history and closed tabs are in memory. Ctrl+N windows cannot save over the primary session.
 

@@ -98,13 +98,21 @@ try{
  Write-Host 'Testing primary, secondary, lock and restart'
  Start-RivetTest $small
  $address=[Probe]::GetDlgItem($h,21)
+ $tree=[Probe]::GetDlgItem($h,25)
+ $here=[Probe]::SendMessage($tree,4362,9,0)
+ $above=[Probe]::SendMessage($tree,4362,3,$here)
+ Assert-Result ($here -ne 0 -and $above -ne 0) 'Initial folder was not revealed in tree'
  Send-RivetCmd $h 12
  Assert-Result ([Probe]::Text($address) -eq $base) 'Up navigation'
+ Assert-Result ([Probe]::SendMessage($tree,4362,9,0) -eq $above) 'Tree did not follow Up'
  foreach($step in @(@(24,1,$small),@(25,2,$base),@(22,1,$small))){
   [void][Probe]::PostMessage([Probe]::GetDlgItem($h,$step[0]),0x20c,($step[1] -shl 16),0)
   Start-Sleep -Milliseconds 160
   Assert-Result ([Probe]::Text($address) -eq $step[2]) "Mouse navigation over control $($step[0])"
+  $expected=if($step[2] -eq $small){$here}else{$above}
+  Assert-Result ([Probe]::SendMessage($tree,4362,9,0) -eq $expected) 'Tree did not follow mouse navigation'
  }
+ Write-Host 'Verified initial folder, Up and mouse history against native tree selection'
  Send-RivetCmd $h 49
  # Select the synthetic favourite and drive the native popup using its keyboard menu.
  $tree=[Probe]::GetDlgItem($h,25)

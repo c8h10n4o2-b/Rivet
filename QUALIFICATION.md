@@ -1,3 +1,11 @@
+# Rivet 0.7.3 folder tree and network navigation
+
+The 1,562,112-byte x64 build passed 28 regular Rust tests, the desktop UI script and the icon checks. The isolated clipboard test and standalone search benchmark stayed skipped.
+
+- The release window's native tree selection followed the initial path, Up and mouse history. The Rust UI test also exercised tab changes, shortcuts and an offline UNC fixture. A 32-level synthetic path under a nested library root scrolled into the visible tree rectangle. Rapid Back and Forward produced no duplicate path nodes.
+- The synthetic server received one listing request across opening the server, filtering, entering a share and returning via Up and history. F5 caused a second request. Reopening the share obtained a fresh folder listing. Separate tests cover expiry and eviction. Live SMB speed and a connected OneDrive provider were not measured.
+- In one local run the 20,000-item listing reported 164 ms. The small-folder idle private working set was 2,641,920 bytes and the process used 0 ms of measured CPU over five seconds.
+
 # Rivet 0.7.2 UNC server navigation
 
 The 1,547,264-byte x64 release passed the Windows UI script, including primary and temporary windows, layout restoration, 20,000 rows and filtering. All icon sizes passed. Rust tests passed 27 of 27 regular cases. The isolated clipboard and standalone benchmark tests stayed skipped.

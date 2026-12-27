@@ -141,11 +141,18 @@ unsafe fn visit(records: &[SHARE_INFO_1], stop: &AtomicBool, mut emit: impl FnMu
     }
 }
 
+#[cfg(test)]
+pub(crate) static SHARE_READS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 // Called exclusively by the list and tree workers. NetShareEnum may block
 // inside Windows. Dropping the active job detaches it from the UI immediately.
 pub fn shares(host: &OsStr, stop: &AtomicBool, mut emit: impl FnMut(OsString)) -> io::Result<()> {
     #[cfg(test)]
-    if host == "rivet-test.invalid" {
+    if host == "rivet-test.invalid" || host == "cancel-test.invalid" {
+        if host == "rivet-test.invalid" {
+            SHARE_READS.fetch_add(1, Ordering::Relaxed);
+        }
         let mut names = ["Shared files", "資料", "private$", "printer"].map(wide);
         let records: Vec<_> = names
             .iter_mut()
@@ -310,7 +317,7 @@ mod tests {
     fn stop_between_share_rows() {
         let stop = AtomicBool::new(false);
         let mut count = 0;
-        shares(OsStr::new("rivet-test.invalid"), &stop, |_| {
+        shares(OsStr::new("cancel-test.invalid"), &stop, |_| {
             count += 1;
             stop.store(true, Ordering::Relaxed);
         })

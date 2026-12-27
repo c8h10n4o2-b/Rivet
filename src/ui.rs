@@ -203,6 +203,7 @@ fn system_dark() -> bool {
 #[derive(Default)]
 struct View {
     rows: Rows,
+    following: std::cell::Cell<bool>,
     mode: FileView,
     picture: Option<crate::preview::Picture>,
     media_icon: Option<&'static str>,
@@ -406,13 +407,13 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                 }
                 (TREE, TVN_SELCHANGEDW) => {
                     let t = &*(l as *const NMTREEVIEWW);
-                    if t.action != 0 {
+                    if t.action != 0 && !v.following.get() {
                         push(h, Event::Go(t.itemNew.lParam as _))
                     }
                 }
                 (TREE, TVN_ITEMEXPANDINGW) => {
                     let t = &*(l as *const NMTREEVIEWW);
-                    if t.action == TVE_EXPAND && t.itemNew.lParam >= 0 {
+                    if t.action == TVE_EXPAND && t.itemNew.lParam >= 0 && !v.following.get() {
                         tree::loading(n.hwndFrom, t.itemNew.hItem);
                         push(h, Event::Expand(t.itemNew.lParam as _, t.itemNew.hItem))
                     }
@@ -506,6 +507,9 @@ struct App {
     dpi: i32,
     closed: Vec<Tab>,
     tree: Vec<PathBuf>,
+    branches: tree::Branches,
+    follow_pending: bool,
+    recent: tree::Recent,
     tree_art: crate::art::Images,
     expanded: HashSet<usize>,
     epoch: u32,
@@ -611,6 +615,9 @@ impl App {
             dpi: GetDpiForWindow(hwnd).max(96) as i32,
             closed: vec![],
             tree: vec![],
+            branches: Default::default(),
+            follow_pending: true,
+            recent: Default::default(),
             tree_art: Default::default(),
             expanded: HashSet::new(),
             epoch: 0,
@@ -882,7 +889,11 @@ impl App {
             hInsertAfter: TVI_LAST,
             Anonymous: TVINSERTSTRUCTW_0 { item },
         };
-        send(self.c[TREE], TVM_INSERTITEMW, 0, ptr(&insert))
+        let id = send(self.c[TREE], TVM_INSERTITEMW, 0, ptr(&insert));
+        if image < tree::FIRST_FAV {
+            self.branches.record(parent, self.tree.last().unwrap(), id);
+        }
+        id
     }
     fn roots(&mut self) {
         self.epoch += 1;
@@ -891,6 +902,7 @@ impl App {
         self.expanded.clear();
         send(self.c[TREE], TVM_DELETEITEM, 0, TVI_ROOT);
         self.tree.clear();
+        self.branches = Default::default();
         self.tree_images();
         let fav = self.group("Favourites", tree::STAR_IMAGE);
         if self.cfg.favourites.is_empty() {
@@ -901,6 +913,7 @@ impl App {
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, fav);
         let folders = self.group("Folders", tree::FOLDER);
+        self.branches.folders = folders;
         for q in standard_shortcuts() {
             self.node(folders, q.path, q.title);
         }
@@ -914,6 +927,7 @@ impl App {
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, folders);
         let drives_root = self.group("Drives", tree::DRIVE);
+        self.branches.drives = drives_root;
         let drives = unsafe { GetLogicalDrives() };
         for i in 0..26 {
             if drives & (1 << i) != 0 {
@@ -922,6 +936,10 @@ impl App {
             }
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, drives_root);
+        if !self.follow_pending {
+            self.follow_pending = true;
+            self.follow_folder();
+        }
     }
     fn special(&self, parent: isize, title: &str, value: isize, group: bool, image: i32) -> isize {
         let mut text = wide(title);
@@ -951,24 +969,39 @@ impl App {
     fn group(&self, title: &str, image: i32) -> isize {
         self.special(TVI_ROOT, title, -1, true, image)
     }
-    fn expand(&mut self, i: usize, id: isize) {
+    fn expand(&mut self, i: usize, id: isize, automatic: bool) {
         let Some(p) = self.tree.get(i).cloned() else {
             return;
         };
-        if !self.expanded.insert(i) {
+        if self.expanded.contains(&i) {
             return;
         }
+        let snapshot = if automatic {
+            let Some(rows) = self.recent.get(&p) else {
+                return;
+            };
+            Some(rows)
+        } else {
+            None
+        };
+        self.expanded.insert(i);
         let (tx, epoch, stop) = (self.tx.clone(), self.epoch, self.tree_stop.clone());
+        let hwnd = self.h as usize;
         std::thread::spawn(move || {
             let mut children = vec![];
-            let e = search::list(&p, &stop, |r| {
-                if r.dir {
-                    children.push(r.path)
-                }
-            })
-            .err()
-            .map(|e| e.to_string())
-            .unwrap_or_default();
+            let e = if let Some(rows) = snapshot {
+                children.extend(rows.iter().filter(|r| r.dir).map(|r| r.path.clone()));
+                String::new()
+            } else {
+                search::list(&p, &stop, |r| {
+                    if r.dir {
+                        children.push(r.path)
+                    }
+                })
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+            };
             children.sort_unstable();
             if !stop.load(Ordering::Relaxed) {
                 for chunk in children.chunks(128) {
@@ -979,7 +1012,11 @@ impl App {
                         return;
                     }
                 }
-                let _ = tx.send(Reply::Nodes(epoch, id, vec![], e));
+                if tx.send(Reply::Nodes(epoch, id, vec![], e)).is_ok() {
+                    unsafe {
+                        PostMessageW(hwnd as _, WM_APP, 0, 0);
+                    }
+                }
             }
         });
     }
@@ -1013,7 +1050,15 @@ impl App {
         self.prompt = None;
         self.arrange();
         self.tabs();
-        self.cache = None;
+        self.follow_pending = true;
+        if self.tree_location() != Some(&self.tab().path) {
+            send(self.c[TREE], TVM_SELECTITEM, TVGN_CARET as _, 0);
+        }
+        self.cache = if network::server(&self.tab().path).is_some() {
+            self.recent.get(&self.tab().path)
+        } else {
+            None
+        };
         self.delay = None;
         let t = self.tab();
         set(self.c[ADDR], &t.path);
@@ -1173,6 +1218,7 @@ impl App {
                 }
                 Update::Progress(n) => self.info = format!("Disk scan • {n} checked…"),
                 Update::Batch(rows) => {
+                    self.follow_folder();
                     if !self.scanning {
                         self.scanning = true;
                         if self.indexed {
@@ -1189,8 +1235,12 @@ impl App {
                     let keep: HashSet<_> = self.files().into_iter().collect();
                     select(self.c[LIST], -1, 0);
                     self.view.rows = rows;
-                    if cache.is_some() {
-                        self.cache = cache
+                    if let Some(rows) = cache {
+                        if self.cache.is_none() {
+                            self.recent.remember(self.tab().path.clone(), rows.clone());
+                        }
+                        self.cache = Some(rows);
+                        self.follow_folder();
                     }
                     self.count(true);
                     if !keep.is_empty() {
@@ -1231,6 +1281,7 @@ impl App {
                     self.op = None;
                     self.progress.clear();
                     if refresh {
+                        self.recent = Default::default();
                         self.cache = None;
                         self.scan()
                     }
@@ -1596,6 +1647,8 @@ impl App {
                 self.navigate()
             }
             REFRESH => {
+                self.recent = Default::default();
+                self.follow_pending = true;
                 self.roots();
                 self.navigate()
             }
@@ -1980,7 +2033,7 @@ impl App {
                         focus(self.c[TREE])
                     }
                 }
-                Event::Expand(i, id) => self.expand(i, id),
+                Event::Expand(i, id) => self.expand(i, id, false),
                 Event::Width(right, x) => self.resize_panel(right, x),
                 Event::Motion => {
                     if !self.drag.is_empty() {
@@ -2175,7 +2228,9 @@ pub fn run() {
                     let idx = hit(a.c[TABS], msg.pt);
                     if idx >= 0 {
                         a.moving = Some(idx as usize);
-                        a.switch(idx as _);
+                        if idx as usize != a.cfg.active {
+                            a.switch(idx as _);
+                        }
                         SetCapture(a.h);
                         handled = true
                     }
@@ -2529,6 +2584,7 @@ fn tabs_and_transfers() {
         }
         settle(&mut a);
         let list = a.c[LIST];
+        assert_eq!(a.tree_location(), Some(&src));
         let original = a.capture();
         select(list, 0, LVIS_SELECTED | LVIS_FOCUSED);
         a.zoom(60);
@@ -2549,8 +2605,10 @@ fn tabs_and_transfers() {
         chord(&mut a, VK_T, false);
         a.go(dest.clone());
         settle(&mut a);
+        assert_eq!(a.tree_location(), Some(&dest));
         chord(&mut a, VK_TAB, true);
         assert_eq!(a.tab().path, src);
+        assert_eq!(a.tree_location(), Some(&src));
         select(a.c[LIST], 0, LVIS_SELECTED);
         chord(&mut a, VK_C, false);
         chord(&mut a, VK_TAB, false);
@@ -2569,6 +2627,7 @@ fn tabs_and_transfers() {
         assert_eq!(a.tab().path, dest);
         chord(&mut a, VK_T, true);
         assert_eq!(a.tab().path, other);
+        assert_eq!(a.tree_location(), Some(&other));
         assert!(navigation(a.h, WM_XBUTTONDOWN, 1 << 16, 0));
         assert!(navigation(a.h, WM_XBUTTONUP, 1 << 16, 0));
         settle(&mut a);
@@ -2576,6 +2635,7 @@ fn tabs_and_transfers() {
         assert!(navigation(a.h, WM_APPCOMMAND, 0, 2 << 16));
         settle(&mut a);
         assert_eq!(a.tab().path, other);
+        assert_eq!(a.tree_location(), Some(&other));
         assert!(!navigation(a.h, WM_APPCOMMAND, 0, 9 << 16));
         for ext in ["xlsx", "docx", "pdf", "png", "pptx", "url", "exe", "zip"] {
             std::fs::write(other.join(format!("Example.{ext}")), b"test").unwrap();
@@ -2688,9 +2748,53 @@ fn tabs_and_transfers() {
         a.command(QUICK + n);
         settle(&mut a);
         assert_eq!(a.tab().path, other);
+        assert_eq!(a.tree_location(), Some(&other));
         a.command(ADD_QUICK);
         assert_eq!(a.quick.len(), n);
         assert_eq!(a.cfg.favourites.len(), 1);
+        // A shortcut to a nested sync root must win over the drive and Home.
+        let library = other.join("Nested");
+        let mut deep = library.clone();
+        for i in 0..32 {
+            deep.push(format!("Level-{i}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let library_node = a.node(
+            a.branches.folders,
+            library.clone(),
+            "Test library".to_owned(),
+        );
+        let history = a.tab().back.len();
+        a.go(deep.clone());
+        settle(&mut a);
+        assert_eq!(a.tree_location(), Some(&deep));
+        let mut cursor = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_CARET as _, 0);
+        let mut rect = RECT::default();
+        std::ptr::write_unaligned((&mut rect as *mut RECT).cast::<isize>(), cursor);
+        assert_ne!(
+            send(a.c[TREE], TVM_GETITEMRECT, 1, &mut rect as *mut _ as _),
+            0
+        );
+        let mut client = RECT::default();
+        GetClientRect(a.c[TREE], &mut client);
+        assert!(
+            rect.top >= 0 && rect.bottom <= client.bottom,
+            "folder outside viewport"
+        );
+        for _ in 0..32 {
+            cursor = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_PARENT as _, cursor);
+        }
+        assert_eq!(cursor, library_node);
+        assert_eq!(a.tab().back.len(), history + 1);
+        let before_count = a.tree.len();
+        a.command(BACK);
+        a.command(NEXT);
+        settle(&mut a);
+        assert_eq!(a.tree_location(), Some(&deep));
+        assert_eq!(a.tree.len(), before_count);
+        a.go(library.clone());
+        settle(&mut a);
+        assert_eq!(a.tree_location(), Some(&library));
         // Exercise address Enter, filtering and share navigation entirely offline.
         let address = a.c[ADDR];
         let host = r"\\rivet-test.invalid\";
@@ -2709,7 +2813,9 @@ fn tabs_and_transfers() {
         ));
         settle(&mut a);
         assert_eq!(read(address), host);
+        assert_eq!(a.tree_location(), Some(&a.tab().path));
         assert_eq!(read(a.c[MODE]), "Shares");
+        assert_eq!(network::SHARE_READS.load(Ordering::Relaxed), 1);
         assert_eq!(a.view.rows.len(), 2);
         set(a.c[QUERY], "shared");
         settle(&mut a);
@@ -2720,6 +2826,8 @@ fn tabs_and_transfers() {
         a.command(OPEN);
         settle(&mut a);
         assert_eq!(read(address), share);
+        assert_eq!(a.tree_location(), Some(&a.tab().path));
+        let share_rows = a.cache.clone().unwrap();
         assert_ne!(read(a.c[MODE]), "Shares");
         for (id, expected) in [
             (UP, host),
@@ -2731,6 +2839,14 @@ fn tabs_and_transfers() {
             a.command(id);
             settle(&mut a);
             assert_eq!(read(address), expected);
+            assert_eq!(a.tree_location(), Some(&a.tab().path));
+            assert_eq!(
+                network::SHARE_READS.load(Ordering::Relaxed),
+                if id == REFRESH { 2 } else { 1 }
+            );
+            if expected != host {
+                assert!(!Arc::ptr_eq(a.cache.as_ref().unwrap(), &share_rows));
+            }
         }
         set(address, r"\\rivet-test.invalid\Shared files\資料");
         a.command(APPLY);
@@ -2739,6 +2855,8 @@ fn tabs_and_transfers() {
         a.command(UP);
         settle(&mut a);
         assert_eq!(a.tab().path, std::path::Path::new(share));
+        assert_eq!(network::SHARE_READS.load(Ordering::Relaxed), 2);
+        assert_eq!(a.tree_location(), Some(&a.tab().path));
     }
     std::fs::remove_dir_all(base).unwrap()
 }
