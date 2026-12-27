@@ -1,4 +1,4 @@
-# Rivet 0.6.0
+# Rivet 0.7.0
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
 
@@ -33,14 +33,20 @@ Open **View** beside the tab controls. Choose Extra large, Large, Medium-sized o
 - **Preview pane** shows the selected file above its details. Choose the active pane again to hide it. Drag the dotted grip on its left edge to resize it, or double-click to reset the width to 320 logical pixels. The view and pane settings follow the same save and lock rules as the window layout. Narrow windows can temporarily hide the pane.
 - Supported previews include JPEG, PNG, BMP, TIFF, GIF, the first page of a PDF, and common plain-text, code and data files. GIFs longer than 180 frames show their first frame. The text preview displays up to 32 KiB as plain text. Images and PDFs have a 32 MiB file limit. Unsupported formats retain their details.
 - **Microsoft Office** previews use the installed Microsoft handlers for Word (.docx, .doc), Excel (.xlsx, .xls) and PowerPoint (.pptx, .ppt). Turn on **View → Preview pane** (Alt+P) and select a single local document. Office waits for the selection to stay put for 450 ms before starting. The Details pane stays metadata-only.
-- Open **User Preferences → Preview file types** (Ctrl+,). Clear the **Microsoft Office** heading to turn off its six extensions without disturbing your other choices. **All except Office** enables all 39 other types. To keep just Word within Office, tick DOCX and DOC afterwards. A dash in a heading means some of its types are enabled.
+- Open **User Preferences → Preview file types** (Ctrl+,). Clear the **Microsoft Office** heading to turn off its six extensions without disturbing your other choices. **All except Office** enables all 59 other types. To keep just Word within Office, tick DOCX and DOC afterwards. A dash in a heading means some of its types are enabled.
 - Use the other headings for **Images and PDF**, **Text and data** or **Code and scripts**. Select all and Clear all affect every group. Choose **OK** to apply across open windows and save. Excluded files show metadata only. Your previous Office setting is retained when upgrading.
 - Office may start a separate process and use additional memory while rendering. Rivet skips files over 64 MiB, internet and restricted zones, encrypted filesystem entries and macro-enabled extensions such as .docm. Handler availability, document protection and Office policy can also prevent a preview. Rivet keeps the details visible and never unblocks files. No Office thumbnails are generated.
 - Online-only files are skipped. Make a local copy available before previewing. Selecting a different file cancels pending work and clears the old preview.
 
+### Multimedia
+
+With **Preview pane** open (Alt+P), select a local movie or audio file. Press Play, pause, seek, stop or mute in the pane. **Auto-play** starts off. Ticking it starts the selected file and saves the choice. Subsequent selections wait 400 ms before playing, so you can move past files without starting each one. Unticking it leaves the current playback running until you stop it or change selections. Changing folders, hiding the pane or excluding a playing type stops playback.
+
+Use **User Preferences → Multimedia** to include or exclude whole Video and Audio groups or individual extensions. Video includes MP4, M4V, MOV, MKV, AVI, WMV, WEBM, MPG, MPEG and M2TS. Audio includes MP3, WAV, M4A, AAC, FLAC, WMA, OGG, OPUS, AIFF and AIF. Playback depends on Windows Media Foundation, available codecs and the file's actual encoding. Unsupported files keep their details. Online-only files are skipped.
+
 ## Personalise Rivet
 
-Open **☰ → User Preferences** or press **Ctrl+,**. Choose separate interface and file-list fonts (8–24 pt), including weight and italic styles. Select 16, 20, 24, 28 or 32 logical pixels for toolbar icons. Windows scales these sizes for the display. Reset defaults changes fonts, toolbar preferences and preview file types and keeps your shortcuts.
+Open **☰ → User Preferences** or press **Ctrl+,**. Choose separate interface and file-list fonts (8–24 pt), including weight and italic styles. Select 16, 20, 24, 28 or 32 logical pixels for toolbar icons. Windows scales these sizes for the display. Reset defaults changes fonts, toolbar preferences, Auto-play and preview file types and keeps your shortcuts.
 
 - **Quick Launch** is the row directly below the address bar. The folder-plus button pins or unpins the current folder. Right-click a shortcut to change its icon or colour, move it, remove it or open it in a new tab. Choose from 14 symbols, eight preset colours or the Windows colour picker. These settings affect Rivet's shortcuts only. Click the overflow menu to open a hidden shortcut or right-click it to customise one.
 - **Favourites** has its own collapsible group in the tree. Use the star menu to add or remove the current folder. Right-click a favourite in the tree or press Shift+F10 on the selected favourite. Choose **Icon** or **Colour**, move it up or down, remove it or open it in a new tab. The same 14 icons, eight colours and custom picker are available here. A favourite can have a different appearance from the same folder on Quick Launch. These choices stay inside Rivet.
@@ -76,6 +82,7 @@ cargo test --locked
 cargo build --release --locked
 .\tests\icon.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 .\tests\qualify.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
+.\tests\qualify.ps1 -MediaOnly -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 git log --oneline
 ```
 

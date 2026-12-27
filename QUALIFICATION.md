@@ -1,3 +1,22 @@
+# Rivet 0.7.0 multimedia previews
+
+The 1,531,904-byte x64 release passed 22 regular Rust tests, the Windows UI and media scripts, and all icon sizes. The separate clipboard and standalone benchmark tests were skipped. The Office message now reads “Office previews are turned off in User Preferences.”
+
+- A fresh portable profile waited for Play. Checking Auto-play started the selected WAV. The setting survived restart. The test covered pausing, seeking while paused, resuming, stopping, the mute button, switching files, a malformed MP4, closing and reopening the pane, disabling Audio, re-enabling WAV separately and switching Auto-play off. Tests checked exclusive access after playback stopped.
+- The resizable pane rendered a generated H.264 MP4 at 300 and 420 pixels wide, including a paused frame. The playhead also advanced on synthetic MKV and MOV with H.264 video and silent AAC audio, and WAV, MP3, M4A, AAC and FLAC audio samples. Only silent content was used. Audible output, other codecs, physical audio devices, protected media, network shares, mixed DPI and live cloud placeholders were not verified. FFmpeg was used only to generate test inputs and is absent from the release.
+- Additional checks passed for preview preferences across windows, Office fallback, both dividers, locked geometry and all eight file layouts.
+
+| Measurement | Result |
+| --- | --- |
+| Idle private working set, preview closed | 2.54 MiB, 0 ms of CPU recorded over five seconds |
+| Private working set in a separate playback run | 3.07 MiB waiting for Play, 5.48 MiB playing WAV and 16.41 MiB playing 480 × 270 MP4 |
+| Warm startup, five runs | 244, 223, 211, 262, 212 ms. Median 223 ms |
+| 20,000 files | 177 ms enumeration, 343 ms launch to ready |
+| Cached filter, first subset / complete | 60 / 98 ms |
+| Recursive disk wildcard, first subset / complete | 109 / 182 ms, 20,000 entries checked |
+
+These are observations from a Windows VM. Playback figures exclude shared and GPU memory. Peak usage can be higher.
+
 # Rivet 0.6.0 preview file types
 
 The 1,478,656-byte x64 executable passed 22 regular Rust tests, the Win32 UI script and all ten icon sizes. The opt-in clipboard and standalone benchmark tests were skipped.
