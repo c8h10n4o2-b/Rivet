@@ -133,7 +133,7 @@ impl Default for Layout {
             column_px: [0; 6],
             max: false,
             tree: 216,
-            columns: [305, 105, 110, 165, 120, 300],
+            columns: [305, 105, 110, 165, 44, 300],
             order: [0, 1, 2, 3, 4, 5],
             preview: false,
             sort: 0,
@@ -203,6 +203,10 @@ impl Config {
         }
         s.active = s.active.min(s.tabs.len() - 1);
         let l = &mut s.layout;
+        if l.columns[4] == 120 {
+            l.columns[4] = 44;
+            l.column_px[4] = (44 * l.source_dpi.clamp(0, 960) + 48) / 96;
+        }
         l.tree = l.tree.clamp(90, 1400);
         l.sort = l.sort.min(5);
         l.columns = l.columns.map(|v| v.clamp(0, 4000));

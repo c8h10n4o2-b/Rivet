@@ -188,6 +188,7 @@ fn system_dark() -> bool {
 #[derive(Default)]
 struct View {
     rows: Rows,
+    icons: crate::icons::Types,
     dark: bool,
     bg: HBRUSH,
     field: HBRUSH,
@@ -214,6 +215,21 @@ enum Event {
 thread_local! {static QUEUE:RefCell<VecDeque<(H,Event)>>=RefCell::new(VecDeque::new());}
 fn push(h: H, e: Event) {
     QUEUE.with_borrow_mut(|q| q.push_back((h, e)))
+}
+fn navigation(h: H, m: u32, w: usize, l: isize) -> bool {
+    let code = match m {
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => return matches!(w >> 16, 1 | 2),
+        WM_XBUTTONUP => w >> 16,
+        WM_APPCOMMAND => ((l as usize) >> 16) & 0xfff,
+        _ => return false,
+    };
+    let id = match code {
+        1 => BACK,
+        2 => NEXT,
+        _ => return false,
+    };
+    push(h, Event::Cmd(id));
+    true
 }
 unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
     let v = GetWindowLongPtrW(h, GWLP_USERDATA) as *const View;
@@ -288,6 +304,25 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
         WM_NOTIFY => {
             let n = &*(l as *const NMHDR);
             match (n.idFrom, n.code) {
+                (LIST, NM_CUSTOMDRAW) => {
+                    return crate::icons::draw(
+                        &v.icons,
+                        &v.rows,
+                        v.dark,
+                        &*(l as *const NMCUSTOMDRAW),
+                    );
+                }
+                (LIST, LVN_GETINFOTIPW) => {
+                    let tip = &mut *(l as *mut NMLVGETINFOTIPW);
+                    if let Some(row) = v.rows.get(tip.iItem as usize) {
+                        if !row.cloud.is_empty() && tip.cchTextMax > 0 && !tip.pszText.is_null() {
+                            let s = wide(format!("{} — {}", row.name, row.cloud));
+                            let len = s.len().min(tip.cchTextMax as _);
+                            std::ptr::copy_nonoverlapping(s.as_ptr(), tip.pszText, len);
+                            *tip.pszText.add(len - 1) = 0;
+                        }
+                    }
+                }
                 (LIST, LVN_GETDISPINFOW) => {
                     let item = &mut (*(l as *mut NMLVDISPINFOW)).item;
                     if let Some(r) = v.rows.get(item.iItem as usize) {
@@ -295,12 +330,18 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                             && item.cchTextMax > 0
                             && !item.pszText.is_null()
                         {
-                            let s = wide(r.cell(item.iSubItem as _));
+                            let s = if item.iSubItem == 4 {
+                                vec![0]
+                            } else {
+                                wide(r.cell(item.iSubItem as _))
+                            };
                             let count = s.len().min(item.cchTextMax as _);
                             std::ptr::copy_nonoverlapping(s.as_ptr(), item.pszText, count);
                             *item.pszText.add(count - 1) = 0
                         }
-                        item.iImage = r.dir as i32;
+                        if item.mask & LVIF_IMAGE != 0 && item.iSubItem == 0 {
+                            item.iImage = v.icons.lookup(r);
+                        }
                     }
                 }
                 (LIST, LVN_ITEMCHANGED | LVN_ODSTATECHANGED) => push(h, Event::Select),
@@ -347,7 +388,12 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
             DragFinish(w as _);
             push(h, Event::Drop(files))
         }
-        WM_XBUTTONUP => push(h, Event::Cmd(if w >> 16 == 1 { BACK } else { NEXT })),
+        WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK | WM_APPCOMMAND => {
+            if navigation(h, m, w, l) {
+                return 1;
+            }
+            return DefWindowProcW(h, m, w, l);
+        }
         _ => return DefWindowProcW(h, m, w, l),
     }
     0
@@ -395,7 +441,6 @@ enum Reply {
     Nodes(u32, isize, Vec<PathBuf>, String),
     Progress(usize),
     Finished(Result<(), String>, u32, bool),
-    Icons([usize; 2]),
 }
 struct App {
     h: H,
@@ -560,8 +605,11 @@ impl App {
             l,
             LVM_SETEXTENDEDLISTVIEWSTYLE,
             0,
-            (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP | LVS_EX_LABELTIP)
-                as _,
+            (LVS_EX_FULLROWSELECT
+                | LVS_EX_DOUBLEBUFFER
+                | LVS_EX_HEADERDRAGDROP
+                | LVS_EX_LABELTIP
+                | LVS_EX_INFOTIP) as _,
         );
         for (i, s) in TITLES.iter().enumerate() {
             let mut title = wide(s);
@@ -583,29 +631,8 @@ impl App {
         a.roots();
         a.navigate();
         a.timer(20);
-        let tx = a.tx.clone();
-        std::thread::spawn(move || {
-            let mut icons = [0; 2];
-            for (i, attr) in [FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_DIRECTORY]
-                .into_iter()
-                .enumerate()
-            {
-                let mut fi = SHFILEINFOW::default();
-                SHGetFileInfoW(
-                    w!("Rivet"),
-                    attr,
-                    &mut fi,
-                    size_of::<SHFILEINFOW>() as _,
-                    SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
-                );
-                icons[i] = fi.hIcon as usize;
-            }
-            if tx.send(Reply::Icons(icons)).is_err() {
-                for i in icons {
-                    DestroyIcon(i as _);
-                }
-            }
-        });
+        let icon_size = a.px(16);
+        a.view.icons.attach(l, icon_size);
         ShowWindow(hwnd, if a.layout.max { SW_MAXIMIZE } else { SW_SHOW });
         focus(l);
         a
@@ -1057,6 +1084,9 @@ impl App {
         if self.delay.is_some_and(|v| v <= now) {
             self.scan()
         }
+        if self.view.icons.drain(self.c[LIST]) {
+            redraw(self.c[LIST])
+        }
         let mut dirty = self.selection;
         self.selection = false;
         while now.elapsed() < Duration::from_millis(7) {
@@ -1141,16 +1171,6 @@ impl App {
                         }
                     }
                 }
-                Reply::Icons(icons) => unsafe {
-                    let size = self.px(16);
-                    let list = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, 2, 0);
-                    for icon in icons {
-                        ImageList_ReplaceIcon(list, -1, icon as _);
-                        DestroyIcon(icon as _);
-                    }
-                    send(self.c[LIST], LVM_SETIMAGELIST, LVSIL_SMALL as _, list as _);
-                    redraw(self.c[LIST]);
-                },
                 Reply::Progress(n) => {
                     self.progress = format!("{n} items processed  ·  Esc to stop")
                 }
@@ -1685,6 +1705,8 @@ impl App {
                 return true;
             }
             VK_P if alt => PANE,
+            VK_BROWSER_BACK => BACK,
+            VK_BROWSER_FORWARD => NEXT,
             VK_LEFT if alt => BACK,
             VK_RIGHT if alt => NEXT,
             VK_UP if alt => UP,
@@ -1725,6 +1747,9 @@ impl App {
                 Event::Dpi(r) => {
                     let l = self.capture();
                     self.dpi = GetDpiForWindow(self.h).max(96) as _;
+                    self.view.icons = crate::icons::Types::default();
+                    let size = self.px(16);
+                    self.view.icons.attach(self.c[LIST], size);
                     self.set_font();
                     for (i, v) in l.columns.iter().enumerate() {
                         send(self.c[LIST], LVM_SETCOLUMNWIDTH, i, self.px(*v) as _);
@@ -1959,6 +1984,7 @@ pub fn run() {
             let host = GetAncestor(msg.hwnd, GA_ROOT);
             let mut handled = false;
             if let Some(a) = apps.iter_mut().find(|a| a.h == host) {
+                handled = navigation(host, msg.message, msg.wParam, msg.lParam);
                 if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
                     handled = a.keys(&msg)
                 }
@@ -2110,7 +2136,11 @@ unsafe extern "system" fn strip(
             } else {
                 ""
             };
-            wide(format!("{}{arrow}", TITLES.get(i).unwrap_or(&"")))
+            if i == 4 && r.right - r.left < scale(95) {
+                wide(format!("☁{arrow}"))
+            } else {
+                wide(format!("{}{arrow}", TITLES.get(i).unwrap_or(&"")))
+            }
         };
         if i == selected {
             FillRect(dc, &r, v.field);
@@ -2253,6 +2283,44 @@ fn tabs_and_transfers() {
         assert_eq!(a.tab().path, dest);
         chord(&mut a, VK_T, true);
         assert_eq!(a.tab().path, other);
+        assert!(navigation(a.h, WM_XBUTTONDOWN, 1 << 16, 0));
+        assert!(navigation(a.h, WM_XBUTTONUP, 1 << 16, 0));
+        settle(&mut a);
+        assert_eq!(a.tab().path, dest);
+        assert!(navigation(a.h, WM_APPCOMMAND, 0, 2 << 16));
+        settle(&mut a);
+        assert_eq!(a.tab().path, other);
+        assert!(!navigation(a.h, WM_APPCOMMAND, 0, 9 << 16));
+        for ext in ["xlsx", "docx", "pdf", "png", "pptx", "url", "exe", "zip"] {
+            std::fs::write(other.join(format!("Example.{ext}")), b"test").unwrap();
+        }
+        a.navigate();
+        settle(&mut a);
+        for r in &a.view.rows {
+            a.view.icons.lookup(r);
+        }
+        let t = Instant::now();
+        loop {
+            a.tick();
+            if a.view
+                .rows
+                .iter()
+                .all(|r| a.view.icons.lookup(r) > 1 || a.view.icons.fallback(r))
+            {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(20))
+        }
+        let mut indexes = HashSet::new();
+        for r in &a.view.rows {
+            let slot = a.view.icons.lookup(r);
+            println!("{} icon slot {slot}", r.kind);
+            if slot > 1 {
+                assert!(indexes.insert(slot));
+            }
+        }
+        assert!(!indexes.is_empty());
     }
     std::fs::remove_dir_all(base).unwrap()
 }

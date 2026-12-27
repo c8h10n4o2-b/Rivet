@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod clipboard;
+mod icons;
 mod index;
 mod model;
 mod ops;
