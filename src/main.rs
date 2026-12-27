@@ -1,3 +1,4 @@
-fn main() {
-    println!("Rivet x64");
-}
+mod index;
+mod model;
+mod search;
+fn main() {}
