@@ -128,6 +128,41 @@ try{
  Start-Sleep -Milliseconds 125
  $dragWidth=Get-TreeWidth
  Assert-Result ([Math]::Abs($dragWidth-$initialWidth-130) -le 1) "Divider drag $initialWidth -> $dragWidth"
+ # Open the native View menu. Home chooses Extra large, Down chooses Large.
+ $list=[Probe]::GetDlgItem($h,24)
+ Send-RivetCmd $h 33
+ foreach($key in 36,40,13){[void][Probe]::PostMessage($h,256,$key,0);Start-Sleep -Milliseconds 100}
+ [void][Probe]::PostMessage($h,31,0,0)
+ Assert-Result ([int][Probe]::SendMessage($list,4239,0,0) -eq 0) 'View menu did not switch to icons'
+ Send-RivetCmd $h 105
+ # Ctrl+wheel is delivered as two high-resolution half detents.
+ $rect=(Get-RivetRect $list).Split(',')
+ $point=(([int]$rect[1]+36) -shl 16) + [int]$rect[0]+30
+ foreach($expected in 1,3){
+  [void][Probe]::PostMessage($list,522,((60 -shl 16)+8),$point)
+  Start-Sleep -Milliseconds 120
+  Assert-Result ([int][Probe]::SendMessage($list,4239,0,0) -eq $expected) 'Ctrl+wheel high-resolution input'
+ }
+ [void][Probe]::PostMessage($list,522,((-120 -shl 16)+8),$point)
+ Start-Sleep -Milliseconds 120
+ Assert-Result ([int][Probe]::SendMessage($list,4239,0,0) -eq 1) 'Ctrl+wheel reverse'
+ [void][Probe]::PostMessage($list,256,35,0)
+ Send-RivetCmd $h 68
+ Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,27)) -match '3.txt') 'Details selection'
+ Send-RivetCmd $h 48
+ Start-Sleep -Milliseconds 450
+ Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,36)) -eq 'abc') 'Missing text preview'
+ $splitter=[Probe]::GetDlgItem($h,34)
+ function Get-PaneWidth{[int]((Get-RivetRect ([Probe]::GetDlgItem($h,27))).Split(',')[2])}
+ $firstWidth=Get-PaneWidth
+ [void][Probe]::PostMessage($splitter,513,1,655364)
+ [void][Probe]::PostMessage($splitter,512,1,655434)
+ Start-Sleep -Milliseconds 150
+ [void][Probe]::PostMessage($splitter,514,0,655364)
+ Start-Sleep -Milliseconds 125
+ $paneWidth=Get-PaneWidth
+ Assert-Result ([Math]::Abs($firstWidth-$paneWidth-70) -le 1) "Pane drag $firstWidth -> $paneWidth"
+ Send-RivetCmd $h 106
  Send-RivetCmd $h 44
  Send-RivetCmd $h 45
  Send-RivetCmd $h 17
@@ -141,6 +176,14 @@ try{
  Start-RivetTest ''
  Assert-Result ((Get-RivetRect $h) -eq '120,90,936,612') 'Geometry mismatch'
  Assert-Result ((Get-TreeWidth) -eq $dragWidth) 'Folder width lost on restart'
+ Assert-Result ((Get-PaneWidth) -eq $paneWidth) 'Preview width lost on restart'
+ Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($h,24),4239,0,0) -eq 0) 'Tile layout lost on restart'
+ [void][Probe]::PostMessage([Probe]::GetDlgItem($h,34),515,1,655364)
+ Start-Sleep -Milliseconds 125
+ Assert-Result ((Get-PaneWidth) -eq $firstWidth) 'Preview divider reset'
+ "View menu, Ctrl+wheel, preview and pane restore $firstWidth -> $paneWidth -> $(Get-PaneWidth)"
+ Send-RivetCmd $h 105
+ Send-RivetCmd $h 48
  [void][Probe]::PostMessage([Probe]::GetDlgItem($h,32),515,1,655364)
  Start-Sleep -Milliseconds 125
  Assert-Result ((Get-TreeWidth) -eq $initialWidth) 'Double-click did not reset folder width'
@@ -179,6 +222,10 @@ try{
  Start-RivetTest $large
  Assert-Result ([Probe]::Text($bar) -match '20000 shown') 'Enumeration count'
  "Large private working set $([Probe]::PrivateWS($procR.Handle)) B"
+ foreach($mode in 100,101,102,103,104,106,107,105){
+  Send-RivetCmd $h $mode
+  Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($h,24),4100,0,0) -eq 20000) "Virtual row count in mode $mode"
+ }
  Measure-Filter 'needle' '^200 shown.*Folder'
  [void][Probe]::Write([Probe]::GetDlgItem($h,22),12,0,'')
  Start-Sleep -Milliseconds 400

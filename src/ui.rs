@@ -2,6 +2,8 @@
 //! queued and applied by the outer pump, including during nested Shell loops.
 #![allow(unsafe_op_in_unsafe_fn)]
 mod divider;
+mod pane;
+use pane::*;
 mod preferences;
 mod toolbar;
 mod tree;
@@ -198,6 +200,9 @@ fn system_dark() -> bool {
 struct View {
     rows: Rows,
     mode: FileView,
+    picture: Option<crate::preview::Picture>,
+    text: bool,
+    note: &'static str,
     grid: std::cell::Cell<(i32, i32)>,
     icons: crate::icons::Types,
     symbols: HFONT,
@@ -220,7 +225,7 @@ enum Event {
     Go(usize),
     Expand(usize, isize),
     Drag,
-    Width(Option<i32>),
+    Width(bool, Option<i32>),
     Motion,
     Release,
     Drop(Vec<PathBuf>),
@@ -263,6 +268,10 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
         WM_TIMER | WM_APP => push(h, Event::Tick),
         WM_DRAWITEM => {
             let d = &*(l as *const DRAWITEMSTRUCT);
+            if d.CtlID as usize == PICTURE {
+                pane::paint(v, d);
+                return 1;
+            }
             let dc = d.hDC;
             let active = d.itemState & ODS_SELECTED != 0;
             let disabled = d.itemState & ODS_DISABLED != 0;
@@ -459,7 +468,8 @@ enum Reply {
 }
 struct App {
     h: H,
-    c: [H; 34],
+    c: [H; 37],
+    worker: crate::preview::Worker,
     wheel: i32,
     window_icons: [HICON; 2],
     quick: Vec<H>,
@@ -562,7 +572,8 @@ impl App {
         let (tx, rx) = channel();
         let mut a = App {
             h: hwnd,
-            c: [null_mut(); 34],
+            c: [null_mut(); 37],
+            worker: Default::default(),
             wheel: 0,
             window_icons: [null_mut(); 2],
             quick: vec![],
@@ -647,7 +658,21 @@ impl App {
         a.control(DIVIDER, w!("STATIC"), "", 0x100 /* SS_NOTIFY */);
         SetWindowSubclass(a.c[DIVIDER], Some(divider::procedure), 3, hwnd as _);
         a.control(STATUS, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
-        a.control(PREVIEW, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
+        a.control(PANE_DIVIDER, w!("STATIC"), "", 0x100);
+        SetWindowSubclass(a.c[PANE_DIVIDER], Some(divider::procedure), 4, hwnd as _);
+        a.control(PICTURE, w!("STATIC"), "", 0x0d /* SS_OWNERDRAW */);
+        a.control(
+            SNIPPET,
+            w!("EDIT"),
+            "",
+            WS_VSCROLL | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+        );
+        a.control(
+            PREVIEW,
+            w!("EDIT"),
+            "",
+            (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+        );
         SetWindowSubclass(a.c[TABS], Some(strip), 1, hwnd as _);
         SetWindowSubclass(
             send(a.c[LIST], LVM_GETHEADER, 0, 0) as _,
@@ -1061,31 +1086,14 @@ impl App {
         self.timer(20);
         self.status()
     }
-    fn status(&self) {
+    fn status(&mut self) {
         let indices = selected(self.c[LIST]);
         let n = indices.len();
         let sum = indices
             .iter()
             .filter_map(|&i| self.view.rows.get(i))
             .fold(0u64, |n, r| n.saturating_add(r.size));
-        if self.layout.preview {
-            let s = indices
-                .first()
-                .and_then(|i| self.view.rows.get(*i))
-                .map(|r| {
-                    format!(
-                        "DETAILS\n\n{}\n\n{}\n{}\n\nModified\n{}\n\n{}\n\n{}",
-                        r.name,
-                        r.kind,
-                        r.cell(1),
-                        r.date,
-                        r.cloud,
-                        r.cell(5)
-                    )
-                })
-                .unwrap_or_else(|| "Select a file for details".into());
-            set(self.c[PREVIEW], s);
-        }
+        self.update_pane(&indices, sum);
         let info = if self.progress.is_empty() {
             &self.info
         } else {
@@ -1108,7 +1116,7 @@ impl App {
         if self.view.icons.drain(self.c[LIST]) {
             redraw(self.c[LIST])
         }
-        let mut dirty = self.selection;
+        let mut dirty = self.selection || self.poll_preview();
         self.selection = false;
         while now.elapsed() < Duration::from_millis(7) {
             let Some(msg) = self.job.as_ref().and_then(|j| j.rx.try_recv().ok()) else {
@@ -1211,7 +1219,16 @@ impl App {
             self.status()
         }
         self.timer(
-            if self.job.is_some() || self.delay.is_some() || self.op.is_some() {
+            if self.job.is_some()
+                || self.delay.is_some()
+                || self.op.is_some()
+                || self.worker.busy()
+                || self
+                    .view
+                    .picture
+                    .as_ref()
+                    .is_some_and(|p| p.frames.len() > 1)
+            {
                 20
             } else {
                 160
@@ -1605,6 +1622,9 @@ impl App {
                 let content = id == PANE;
                 self.layout.preview = !self.layout.preview || self.layout.show_content != content;
                 self.layout.show_content = content;
+                if !self.layout.preview || !content {
+                    focus(self.c[LIST]);
+                }
                 self.arrange();
                 self.status()
             }
@@ -1710,6 +1730,13 @@ impl App {
     }
     fn dispatch_key(&mut self, m: &MSG, ctrl: bool, alt: bool, shift: bool) -> bool {
         let k = m.wParam as u16;
+        if (m.hwnd == self.c[SNIPPET] || m.hwnd == self.c[PREVIEW])
+            && !alt
+            && !matches!(k, VK_ESCAPE | VK_TAB | VK_F5)
+            && !(ctrl && matches!(k, VK_L | VK_T | VK_W | VK_N | VK_F))
+        {
+            return false;
+        }
         let editbox = m.hwnd == self.c[ADDR] || m.hwnd == self.c[QUERY];
         let id = match k {
             VK_ESCAPE => {
@@ -1763,9 +1790,14 @@ impl App {
                 return true;
             }
             VK_TAB => {
-                let order = [LIST, TREE, ADDR, QUERY];
-                let i = order.iter().position(|&x| self.c[x] == m.hwnd).unwrap_or(0);
-                focus(self.c[order[(i + if shift { 3 } else { 1 }) % 4]]);
+                let mut order = vec![LIST, TREE, ADDR, QUERY, SNIPPET, PREVIEW];
+                order.retain(|&id| unsafe { IsWindowVisible(self.c[id]) != 0 });
+                if let Some(i) = order.iter().position(|&x| self.c[x] == m.hwnd) {
+                    let step = if shift { order.len() - 1 } else { 1 };
+                    focus(self.c[order[(i + step) % order.len()]]);
+                } else {
+                    focus(self.c[LIST]);
+                }
                 return true;
             }
             VK_P if alt && shift => DETAILS_PANE,
@@ -1804,7 +1836,15 @@ impl App {
         unsafe {
             match e {
                 Event::Cmd(id) => self.command(id),
-                Event::Layout => self.arrange(),
+                Event::Layout => {
+                    let visible = IsWindowVisible(self.c[PREVIEW]);
+                    self.arrange();
+                    if self.layout.preview
+                        && (IsIconic(self.h) != 0 || visible != IsWindowVisible(self.c[PREVIEW]))
+                    {
+                        self.status();
+                    }
+                }
                 Event::Tick => self.tick(),
                 Event::Select => {
                     self.selection = true;
@@ -1898,21 +1938,7 @@ impl App {
                     }
                 }
                 Event::Expand(i, id) => self.expand(i, id),
-                Event::Width(x) => {
-                    let width = self.dip(rect(self.h).right);
-                    let pane = if self.layout.preview && width > 740 {
-                        220
-                    } else {
-                        0
-                    };
-                    let value = x
-                        .map_or(Layout::default().tree, |n| self.dip(n))
-                        .clamp(100, divider::limit(width, pane));
-                    if value != self.layout.tree {
-                        self.layout.tree = value;
-                        self.arrange();
-                    }
-                }
+                Event::Width(right, x) => self.resize_panel(right, x),
                 Event::Motion => {
                     if !self.drag.is_empty() {
                         SetCursor(LoadCursorW(null_mut(), IDC_HAND));
@@ -2093,9 +2119,7 @@ pub fn run() {
                     let mut bounds = RECT::default();
                     GetWindowRect(a.c[LIST], &mut bounds);
                     let (x, y) = point(msg.lParam);
-                    if PtInRect(&bounds, POINT { x, y }) != 0
-                        || (msg.hwnd == a.c[LIST] && msg.lParam == 0)
-                    {
+                    if PtInRect(&bounds, POINT { x, y }) != 0 {
                         a.zoom((msg.wParam >> 16) as i16 as i32);
                         handled = true;
                     }

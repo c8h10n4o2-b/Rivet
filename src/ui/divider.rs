@@ -77,6 +77,7 @@ pub(super) unsafe extern "system" fn procedure(
     if v.is_null() {
         return DefSubclassProc(h, m, w, l);
     }
+    let right = GetDlgCtrlID(h) as usize == PANE_DIVIDER;
     match m {
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -91,7 +92,7 @@ pub(super) unsafe extern "system" fn procedure(
             return 1;
         }
         WM_LBUTTONDBLCLK => {
-            push(owner, Event::Width(None));
+            push(owner, Event::Width(right, None));
         }
         WM_LBUTTONDOWN => {
             SetWindowLongPtrW(h, GWLP_USERDATA, point(l).0 as isize);
@@ -106,7 +107,7 @@ pub(super) unsafe extern "system" fn procedure(
             };
             ClientToScreen(h, &mut pt);
             ScreenToClient(owner, &mut pt);
-            push(owner, Event::Width(Some(pt.x)));
+            push(owner, Event::Width(right, Some(pt.x)));
             if m == WM_LBUTTONUP {
                 ReleaseCapture();
             }

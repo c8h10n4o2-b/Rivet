@@ -291,11 +291,7 @@ impl App {
             )
         };
 
-        let pane = if self.layout.preview && w > 740 {
-            220
-        } else {
-            0
-        };
+        let pane = self.pane_space(w);
         let tree = self.layout.tree.min(divider::limit(w, pane));
         let p = &self.cfg.preferences;
         let row = (p.size + 10).max(self.line + 8).max(28);
@@ -352,14 +348,40 @@ impl App {
             bottom - top,
         );
         self.grid_size();
-        show(self.c[PREVIEW], pane > 0);
-        place(
-            PREVIEW,
-            w - pane + 10,
-            top + 10,
-            pane - 18,
-            bottom - top - 16,
-        );
+        let visible = pane > 0;
+        let content = visible && self.layout.show_content;
+        let height = (bottom - top - 16).max(1);
+        let preview_h = if content {
+            (height - 8 * self.line).max(height * 45 / 100)
+        } else {
+            0
+        };
+        let right = w - pane + divider::WIDTH + 10;
+        let inner = pane - divider::WIDTH - 20;
+        show(self.c[PANE_DIVIDER], visible);
+        show(self.c[PREVIEW], visible);
+        show(self.c[PICTURE], content && !self.view.text);
+        show(self.c[SNIPPET], content && self.view.text);
+        if visible {
+            place(PANE_DIVIDER, w - pane, top, divider::WIDTH, bottom - top);
+            if content {
+                place(
+                    if self.view.text { SNIPPET } else { PICTURE },
+                    right,
+                    top + 8,
+                    inner,
+                    preview_h,
+                );
+            }
+            let gap = if content { 12 } else { 0 };
+            place(
+                PREVIEW,
+                right,
+                top + 8 + preview_h + gap,
+                inner,
+                height - preview_h - gap,
+            );
+        }
         place(STATUS, 10, bottom + 3, w - 20, self.line + 2);
     }
     fn quick_changed(&mut self) {

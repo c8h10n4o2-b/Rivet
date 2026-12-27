@@ -5,6 +5,7 @@ mod icons;
 mod index;
 mod model;
 mod ops;
+mod preview;
 mod search;
 mod ui;
 fn main() {
