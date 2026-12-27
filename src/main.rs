@@ -3,6 +3,7 @@ mod art;
 mod clipboard;
 mod icons;
 mod index;
+mod media;
 mod model;
 mod office;
 mod ops;

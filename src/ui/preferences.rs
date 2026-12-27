@@ -169,8 +169,10 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
             }
             labels(h, &*p)
         }
-        id @ 117..=120 => {
-            let group = (id - heading(0)) as usize;
+        id @ (117..=120 | 125..=126) => {
+            let Some(group) = (0..GROUPS.len()).find(|&g| heading(g) == id) else {
+                return 0;
+            };
             let state = !checked(h, id);
             for i in 0..GROUPS[group].len() {
                 send(GetDlgItem(h, item(group, i)), BM_SETCHECK, state as _, 0);
@@ -180,7 +182,7 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
         121 => fill_types(h, |_| true),
         122 => fill_types(h, |_| false),
         123 => fill_types(h, |ext| !OFFICE.contains(&ext)),
-        300..=499 => update_groups(h),
+        300..=599 => update_groups(h),
         116 => {
             *p = Preferences::default();
             load(h, &*p);

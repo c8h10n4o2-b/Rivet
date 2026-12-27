@@ -1,5 +1,5 @@
 # Exercise only the copy of the binary and synthetic data created below.
-param([Parameter(Mandatory)][string]$Exe)
+param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
 $base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'
@@ -76,6 +76,7 @@ New-Item -ItemType Directory -Force -Path $qaRoot | Out-Null
 New-Item -ItemType Directory -Path $base,$small,$large | Out-Null
 Copy-Item -LiteralPath $Exe -Destination "$base\rivet.exe"
 try{
+ if($MediaOnly){. "$PSScriptRoot\media.ps1";return}
  Write-Host 'Preparing synthetic fixtures'
  # A synthetic Internet-zone file must be rejected before Office receives it.
  [IO.File]::WriteAllText("$small\0.docx",'test')
@@ -132,12 +133,12 @@ try{
  Click-Type 117
  Check-Type 117 1
  Click-Type 122
- foreach($id in 117..120){Check-Type $id 0}
+ foreach($id in 117,118,119,120,125,126){Check-Type $id 0}
  Click-Type 121
- foreach($id in 117..120){Check-Type $id 1}
+ foreach($id in 117,118,119,120,125,126){Check-Type $id 1}
  Click-Type 123
  Check-Type 117 0
- foreach($id in 118..120){Check-Type $id 1}
+ foreach($id in 118,119,120,125,126){Check-Type $id 1}
  # Exclude JPG independently of JPEG. This must survive a restart.
  Click-Type 350
  Check-Type 118 2
@@ -222,7 +223,7 @@ try{
  [void][Probe]::PostMessage($list,256,36,0)
  Start-Sleep -Milliseconds 600
  $picture=[Probe]::GetDlgItem($h,35)
- Assert-Result ([Probe]::Text($picture) -match 'Office previews are off') 'Office preference ignored'
+ Assert-Result ([Probe]::Text($picture) -match 'Office previews are turned off') 'Office preference ignored'
  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,27)) -match '0.docx') 'Missing fallback metadata'
  $splitter=[Probe]::GetDlgItem($h,34)
  function Get-PaneWidth{[int]((Get-RivetRect ([Probe]::GetDlgItem($h,27))).Split(',')[2])}
@@ -269,7 +270,7 @@ try{
  Check-Type 351 1
  Check-Type 118 2
  Send-RivetCmd $dialog 116
- foreach($id in 117..120){Check-Type $id 1}
+ foreach($id in 117,118,119,120,125,126){Check-Type $id 1}
  Send-RivetCmd $dialog 1
  Send-RivetCmd $h 48
  $list=[Probe]::GetDlgItem($h,24)

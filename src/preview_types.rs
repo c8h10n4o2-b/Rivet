@@ -11,10 +11,20 @@ pub const TEXT: &[&str] = &[
 pub const CODE: &[&str] = &[
     "C", "CPP", "H", "CS", "JAVA", "JS", "TS", "CSS", "SVG", "SQL", "PY", "RS", "PS1", "BAT", "SH",
 ];
-pub const GROUPS: [&[&str]; 4] = [OFFICE, VISUAL, TEXT, CODE];
+pub const VIDEO: &[&str] = &[
+    "MP4", "M4V", "MOV", "MKV", "AVI", "WMV", "WEBM", "MPG", "MPEG", "M2TS",
+];
+pub const AUDIO: &[&str] = &[
+    "MP3", "WAV", "M4A", "AAC", "FLAC", "WMA", "OGG", "OPUS", "AIFF", "AIF",
+];
+pub const GROUPS: [&[&str]; 6] = [OFFICE, VISUAL, TEXT, CODE, VIDEO, AUDIO];
 
 pub fn heading(group: usize) -> i32 {
-    117 + group as i32
+    if group < 4 {
+        117 + group as i32
+    } else {
+        121 + group as i32
+    }
 }
 pub fn item(group: usize, index: usize) -> i32 {
     300 + (group * 50 + index) as i32

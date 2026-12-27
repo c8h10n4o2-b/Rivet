@@ -47,7 +47,7 @@ impl App {
             } else if prefs.previews(&r.kind) {
                 None
             } else if !prefs.office && crate::office::supports(r) {
-                Some("Office previews are off in User Preferences.")
+                Some("Office previews are turned off in User Preferences.")
             } else if crate::preview_types::GROUPS
                 .iter()
                 .any(|types| types.contains(&r.kind.as_str()))
@@ -58,15 +58,18 @@ impl App {
             }
         });
         self.worker.pane = self.c[PICTURE] as usize;
-        let target = if content && skip.is_none() {
+        let mut target = if content && skip.is_none() {
             row.clone()
         } else {
             None
         };
-        if self.worker.select(target) {
+        let media_changed = self.media_select(&mut target);
+        if self.worker.select(target) || media_changed {
             self.view.picture = None;
             self.view.text = false;
-            self.view.note = "Loading preview…";
+            if self.player.row.is_none() {
+                self.view.note = "Loading preview…";
+            }
             set(self.c[SNIPPET], "");
             self.arrange();
             self.timer(20);
@@ -123,6 +126,9 @@ impl App {
         }
     }
     pub(super) fn poll_preview(&mut self) -> bool {
+        if self.poll_media() {
+            return true;
+        }
         if let Some(result) = self.worker.poll() {
             match result {
                 Output::Image(image) => self.view.picture = Some(image),
@@ -204,7 +210,45 @@ pub(super) unsafe fn paint(v: &View, d: &DRAWITEMSTRUCT) {
         r.right -= 8;
         let mut measure = r;
         DrawTextW(dc, note.as_mut_ptr(), -1, &mut measure, flags | DT_CALCRECT);
-        r.top += ((r.bottom - r.top - (measure.bottom - measure.top)) / 2).max(0);
+        let spare = r.bottom - r.top - (measure.bottom - measure.top);
+        r.top += (spare / 2).max(0);
+        if let Some(symbol) = v.media_icon.filter(|_| spare > 90) {
+            let size = (40 * GetDpiForWindow(d.hwndItem) as i32 / 96).min(spare - 12);
+            let icon = CreateFontW(
+                -size,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as _,
+                0,
+                0,
+                CLEARTYPE_QUALITY as _,
+                0,
+                w!("Segoe MDL2 Assets"),
+            );
+            if !icon.is_null() {
+                let previous = SelectObject(dc, icon);
+                let color = SetTextColor(dc, if v.dark { 0x7ec9ee } else { 0x366b94 });
+                let mut area = r;
+                r.top += (size + 10) / 2;
+                area.bottom = r.top - 10;
+                area.top = area.bottom - size;
+                DrawTextW(
+                    dc,
+                    wide(symbol).as_mut_ptr(),
+                    -1,
+                    &mut area,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                SetTextColor(dc, color);
+                SelectObject(dc, previous);
+                DeleteObject(icon);
+            }
+        }
         DrawTextW(dc, note.as_mut_ptr(), -1, &mut r, flags);
     }
     RestoreDC(dc, old);

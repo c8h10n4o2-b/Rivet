@@ -1,4 +1,4 @@
-201 DIALOGEX 0, 0, 530, 301
+201 DIALOGEX 0, 0, 530, 359
 STYLE 0x80C808C8
 CAPTION "User Preferences"
 FONT 9, "Segoe UI"
@@ -23,9 +23,10 @@ BEGIN
     LTEXT "Office previews start a separate process. Exclude them for faster browsing.", -1, 18, 222, 232, 24
     LTEXT "", 124, 18, 248, 232, 12
     GROUPBOX "Preview file types", -1, 269, 6, 252, 258
+    GROUPBOX "Multimedia", -1, 9, 267, 512, 57
     // PREVIEW_EXTENSIONS
-    PUSHBUTTON "Reset defaults", 116, 10, 274, 74, 17
-    DEFPUSHBUTTON "OK", 1, 406, 274, 54, 17
-    PUSHBUTTON "Cancel", 2, 467, 274, 54, 17
+    PUSHBUTTON "Reset defaults", 116, 10, 332, 74, 17
+    DEFPUSHBUTTON "OK", 1, 406, 332, 54, 17
+    PUSHBUTTON "Cancel", 2, 467, 332, 54, 17
 END
 

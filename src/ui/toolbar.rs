@@ -125,7 +125,20 @@ pub(super) unsafe fn draw(v: &View, d: &DRAWITEMSTRUCT, fg: u32) {
         r.right -= px(5);
         None
     } else {
-        symbol(id)
+        match id {
+            PLAY => Some(if read(d.hwndItem) == "Play" {
+                "\u{e768}"
+            } else {
+                "\u{e769}"
+            }),
+            STOP_MEDIA => Some("\u{e71a}"),
+            MUTE => Some(if read(d.hwndItem) == "Mute" {
+                "\u{e767}"
+            } else {
+                "\u{e74f}"
+            }),
+            _ => symbol(id),
+        }
     };
     SetTextColor(dc, fg);
     let mut s = if let Some(g) = glyph {
@@ -190,6 +203,9 @@ impl App {
             self.tool_text.push(text);
         };
         for (id, title) in [
+            (PLAY, "Play or pause"),
+            (STOP_MEDIA, "Stop playback"),
+            (MUTE, "Mute or unmute preview"),
             (BACK, "Back (Alt+Left)"),
             (NEXT, "Forward (Alt+Right)"),
             (UP, "Parent folder (Alt+Up)"),
@@ -358,19 +374,73 @@ impl App {
         };
         let right = w - pane + divider::WIDTH + 10;
         let inner = pane - divider::WIDTH - 20;
+        let media = content && self.player.row.is_some();
+        let video = media && self.player.video;
+        let button = (self.cfg.preferences.size + 8).clamp(26, 40);
+        let check = (self.line * 5).max(86);
+        let narrow = inner < 3 * button + check + 8;
+        let stacked = inner < 3 * button + check + self.line * 7 + 8;
+        let controls = if media {
+            25 + button
+                + if stacked { self.line + 3 } else { 0 }
+                + if narrow { self.line + 3 } else { 0 }
+        } else {
+            0
+        };
+        let preview_h = if media {
+            preview_h.max(controls + 8).min(height - 8)
+        } else {
+            preview_h
+        };
+        let canvas = (preview_h - controls).max(1);
+        show(self.c[SCREEN], video);
+        for id in [PLAY, STOP_MEDIA, MUTE, SEEK, TIME, AUTO] {
+            show(self.c[id], media);
+        }
+        if media {
+            let y = top + 8 + canvas;
+            let mut by = y + 24;
+            place(SEEK, right, y, inner, 22);
+            if stacked {
+                place(TIME, right, by, inner, self.line);
+                by += self.line + 3;
+            } else {
+                place(
+                    TIME,
+                    right + 3 * button,
+                    by,
+                    inner - 3 * button - check,
+                    button,
+                );
+            }
+            for (i, id) in [PLAY, STOP_MEDIA, MUTE].into_iter().enumerate() {
+                place(id, right + i as i32 * button, by, button, button);
+            }
+            if narrow {
+                place(AUTO, right, by + button, inner, self.line + 2);
+            } else {
+                place(AUTO, right + inner - check, by, check, button);
+            }
+        }
         show(self.c[PANE_DIVIDER], visible);
         show(self.c[PREVIEW], visible);
-        show(self.c[PICTURE], content && !self.view.text);
+        show(self.c[PICTURE], content && !self.view.text && !video);
         show(self.c[SNIPPET], content && self.view.text);
         if visible {
             place(PANE_DIVIDER, w - pane, top, divider::WIDTH, bottom - top);
             if content {
                 place(
-                    if self.view.text { SNIPPET } else { PICTURE },
+                    if video {
+                        SCREEN
+                    } else if self.view.text {
+                        SNIPPET
+                    } else {
+                        PICTURE
+                    },
                     right,
                     top + 8,
                     inner,
-                    preview_h,
+                    canvas,
                 );
             }
             let gap = if content { 12 } else { 0 };

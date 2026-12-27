@@ -15,10 +15,16 @@ fn preview_controls() -> String {
             "Images and PDF",
             "Text and data",
             "Code and scripts",
+            "Video",
+            "Audio",
         ][group];
+        if group >= 4 {
+            y = 279;
+        }
+        let start = if types == &VIDEO { 18 } else { 278 };
         writeln!(
             rc,
-            r#"    CONTROL "{name}", {}, "Button", 0x50010005, 278, {y}, 195, 12"#,
+            r#"    CONTROL "{name}", {}, "Button", 0x50010005, {start}, {y}, 195, 12"#,
             heading(group)
         )
         .unwrap();
@@ -34,7 +40,7 @@ fn preview_controls() -> String {
                 }
                 364 + 68 * (i % 2)
             } else {
-                289 + 45 * (i % cols)
+                start + 11 + 45 * (i % cols)
             };
             let width = if office { 66 } else { 45 };
             writeln!(
@@ -45,8 +51,11 @@ fn preview_controls() -> String {
             .unwrap();
         }
         y += types.len().div_ceil(cols) * 14 + 7;
+        assert!(
+            y <= if group < 4 { 270 } else { 330 },
+            "Preview options exceed dialog bounds"
+        );
     }
-    assert!(y <= 270, "Preview options exceed dialog bounds");
     rc
 }
 

@@ -3,7 +3,9 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 mod divider;
 mod pane;
+mod playback;
 use pane::*;
+use playback::*;
 mod preferences;
 mod toolbar;
 mod tree;
@@ -201,6 +203,7 @@ struct View {
     rows: Rows,
     mode: FileView,
     picture: Option<crate::preview::Picture>,
+    media_icon: Option<&'static str>,
     text: bool,
     note: &'static str,
     grid: std::cell::Cell<(i32, i32)>,
@@ -317,9 +320,24 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
             }
             return DefWindowProcW(h, m, w, l);
         }
+        WM_HSCROLL if l != 0 && GetDlgCtrlID(l as H) == SEEK as i32 => {
+            let code = (w & 65535) as u32;
+            if code != TB_ENDTRACK {
+                push(
+                    h,
+                    Event::Cmd(if code == TB_THUMBTRACK {
+                        TRACKING
+                    } else {
+                        SEEK_TO
+                    }),
+                );
+            }
+        }
         WM_COMMAND => {
             let id = w & 65535;
-            if id == QUERY && w >> 16 == EN_CHANGE as usize {
+            if id == AUTO && l != 0 && w >> 16 == 0 {
+                push(h, Event::Cmd(AUTOPLAY))
+            } else if id == QUERY && w >> 16 == EN_CHANGE as usize {
                 push(h, Event::Query)
             } else if w >> 16 == 0 && id != ADDR && id != QUERY {
                 push(h, Event::Cmd(id))
@@ -468,7 +486,8 @@ enum Reply {
 }
 struct App {
     h: H,
-    c: [H; 37],
+    c: [H; 44],
+    player: Player,
     worker: crate::preview::Worker,
     wheel: i32,
     window_icons: [HICON; 2],
@@ -572,7 +591,8 @@ impl App {
         let (tx, rx) = channel();
         let mut a = App {
             h: hwnd,
-            c: [null_mut(); 37],
+            c: [null_mut(); 44],
+            player: Player::default(),
             worker: Default::default(),
             wheel: 0,
             window_icons: [null_mut(); 2],
@@ -658,6 +678,7 @@ impl App {
         a.control(DIVIDER, w!("STATIC"), "", 0x100 /* SS_NOTIFY */);
         SetWindowSubclass(a.c[DIVIDER], Some(divider::procedure), 3, hwnd as _);
         a.control(STATUS, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
+        a.create_media();
         a.control(PANE_DIVIDER, w!("STATIC"), "", 0x100);
         SetWindowSubclass(a.c[PANE_DIVIDER], Some(divider::procedure), 4, hwnd as _);
         a.control(
@@ -1228,6 +1249,7 @@ impl App {
                 || self.delay.is_some()
                 || self.op.is_some()
                 || self.worker.busy()
+                || self.player.due.is_some()
                 || self
                     .view
                     .picture
@@ -1511,6 +1533,7 @@ impl App {
         let p = self.tab().path.clone();
         let files = || self.files();
         match id {
+            PLAY | STOP_MEDIA | MUTE | AUTOPLAY | SEEK_TO | TRACKING => self.media_command(id),
             ADD => self.add(Tab::new(p)),
             PREFERENCES => self.preferences(),
             TOGGLE => {
@@ -1741,6 +1764,13 @@ impl App {
             && !alt
             && !matches!(k, VK_ESCAPE | VK_TAB | VK_F5)
             && !(ctrl && matches!(k, VK_L | VK_T | VK_W | VK_N | VK_F))
+        {
+            return false;
+        }
+        if m.hwnd == self.c[SEEK]
+            && !ctrl
+            && !alt
+            && matches!(k, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END)
         {
             return false;
         }
@@ -1981,6 +2011,7 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         unsafe {
+            self.player.session = None;
             self.tree_stop.store(true, Ordering::Relaxed);
             SetWindowLongPtrW(self.h, GWLP_USERDATA, 0);
             if !self.tooltip.is_null() {
@@ -2182,7 +2213,7 @@ pub fn run() {
                     _ => {
                         let settings = matches!(
                             &e,
-                            Event::Cmd(PREFERENCES | ADD_QUICK | TOGGLE | STAR)
+                            Event::Cmd(PREFERENCES | ADD_QUICK | TOGGLE | STAR | AUTOPLAY)
                                 | Event::Custom(_)
                                 | Event::Favourite(_)
                         ) || matches!(&e,Event::Go(i) if *i==(-2isize) as usize);

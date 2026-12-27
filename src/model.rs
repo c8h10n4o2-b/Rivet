@@ -453,6 +453,7 @@ pub struct Preferences {
     pub size: i32,
     pub quick: bool,
     pub office: bool,
+    pub autoplay: bool,
     pub preview_excluded: Vec<String>,
 }
 pub const SIZES: [i32; 5] = [16, 20, 24, 28, 32];
@@ -464,6 +465,7 @@ impl Default for Preferences {
             size: 16,
             quick: true,
             office: true,
+            autoplay: false,
             preview_excluded: Vec::new(),
         }
     }

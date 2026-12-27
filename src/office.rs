@@ -72,7 +72,7 @@ fn pipe_open(pipe: &impl AsRawHandle) -> Option<u32> {
     (ok != 0).then_some(available)
 }
 
-// A file operation in any Ctrl+N window must release other windows' previews
+// A file operation in any Ctrl+N window must release Office and media previews
 // before touching a selected source, a batch, or a destination.
 static PAUSES: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -88,13 +88,21 @@ pub fn pause() -> Result<Pause, String> {
     let deadline = Instant::now() + Duration::from_secs(4);
     while ACTIVE.load(SeqCst) > 0 {
         if Instant::now() >= deadline {
-            return Err("Office preview is still releasing its file. Please retry.".into());
+            return Err("A preview is still releasing its file. Please retry.".into());
         }
         sleep(Duration::from_millis(20));
     }
     Ok(guard)
 }
-struct Active;
+pub(crate) struct Active;
+pub(crate) fn paused() -> bool {
+    PAUSES.load(SeqCst) > 0
+}
+pub(crate) fn try_activate() -> Option<Active> {
+    ACTIVE.fetch_add(1, SeqCst);
+    let guard = Active;
+    (!paused()).then_some(guard)
+}
 impl Drop for Active {
     fn drop(&mut self) {
         ACTIVE.fetch_sub(1, SeqCst);
@@ -130,11 +138,9 @@ pub fn supervise(row: &Row, hwnd: usize, stop: &Stop, tx: &Sender<Output>) -> Ou
             sleep(Duration::from_millis(60));
             continue;
         }
-        ACTIVE.fetch_add(1, SeqCst);
-        let _guard = Active;
-        if PAUSES.load(SeqCst) > 0 {
+        let Some(_guard) = try_activate() else {
             continue;
-        }
+        };
         match launch(&row.path, hwnd, stop, tx) {
             Ok(None) if stop.load(SeqCst) => return Output::Note(""),
             Ok(None) => {
