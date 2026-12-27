@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 201 DIALOGEX 0, 0, 530, 359
 STYLE 0x80C808C8
 CAPTION "User Preferences"
@@ -45,5 +46,19 @@ BEGIN
     PUSHBUTTON "View release on &GitHub", 216, 12, 213, 105, 18
     DEFPUSHBUTTON "Cancel", 2, 165, 213, 53, 18
     PUSHBUTTON "&Download && restart", 217, 223, 213, 105, 18
+END
+
+203 DIALOGEX 0, 0, 390, 272
+STYLE 0x80C808C8
+CAPTION "About Rivet"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", 220, 12, 10, 366, 14
+    LTEXT "Mozilla Public License 2.0   |   Source for this version", -1, 12, 27, 366, 12
+    CONTROL "", 221, "Edit", 0x50010880, 12, 41, 366, 15
+    CONTROL "", 222, "Edit", 0x50210844, 12, 63, 366, 171
+    PUSHBUTTON "Rivet &licence", 223, 12, 242, 80, 18
+    PUSHBUTTON "&Third-party notices", 224, 98, 242, 100, 18
+    DEFPUSHBUTTON "Close", 2, 324, 242, 54, 18
 END
 

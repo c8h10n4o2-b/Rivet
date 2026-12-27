@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Keep one owner-data ListView and its selection across every layout.
 use super::*;
 use FileView::*;

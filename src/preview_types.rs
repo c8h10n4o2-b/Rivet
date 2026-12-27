@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Shared by the resource compiler and runtime. Keep names in the same
 //! uppercase form as Row::kind. Settings store extensions, never control IDs.
 pub const OFFICE: &[&str] = &["DOCX", "DOC", "XLSX", "XLS", "PPTX", "PPT"];

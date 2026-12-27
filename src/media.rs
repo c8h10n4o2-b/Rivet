@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Local, on-demand playback using the Windows Media Foundation Media Engine.
 //! All COM and filesystem work stays on the playback thread.
 #![allow(unsafe_op_in_unsafe_fn)]

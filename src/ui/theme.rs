@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Opt into Windows' native popup rendering. All top-level windows in the
 //! process share a menu theme. Keep the controls and title bars in sync.
 use super::*;

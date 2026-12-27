@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 pub(super) const QUICK: usize = 1000;

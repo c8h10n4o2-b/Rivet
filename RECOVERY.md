@@ -16,6 +16,8 @@ The first trust record expires on 27 December 2027 at 11:16:58 UTC. Plan renewal
 
 ## Restore a lost Windows profile
 
+For a backup held in separate role folders, use the release folder with `-ReleaseOnly` to recover the signer. For a full test, assemble the four encrypted and public files in a clean directory on trusted encrypted media. Compare the public fingerprints with independent records. A checksum match confirms that the copy is intact. Only the signing challenge tests whether the password and private key work together. A network copy remains online while the server is reachable.
+
 On a trusted Windows machine, use a verified checkout matching the backup. Use PowerShell 7.2 or later. Verify the public fingerprints against your independent records before running any tool. Enter passwords only in the secure local prompts. Substitute the path of the mounted backup.
 
 ```powershell

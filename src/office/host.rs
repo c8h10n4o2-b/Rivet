@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Native preview broker. This code runs only in a private copy of Rivet.
 //! Office controls the renderer. Rivet never automates Word, Excel or PowerPoint.
 #![allow(unsafe_op_in_unsafe_fn)]

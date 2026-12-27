@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Window callbacks answer synchronous display requests. All mutations are
 //! queued and applied by the outer pump, including during nested Shell loops.
 #![allow(unsafe_op_in_unsafe_fn)]
+mod about;
 mod divider;
 mod pane;
 mod playback;
@@ -93,6 +95,7 @@ const ITEMS: usize = 64;
 const TABMENU: usize = 65;
 const UPDATES: usize = 69;
 const REVIEW_UPDATE: usize = 133;
+const ABOUT: usize = 134;
 const SORT: usize = 70;
 const COL: usize = 80;
 const BOOKMARK: usize = 65536;
@@ -1570,6 +1573,7 @@ impl App {
                     add(0, "", false);
                     add(UPDATES, "Check for updates…", false);
                     add(HELP, "Search and shortcuts\tF1", false);
+                    add(ABOUT, "About Rivet and licences...", false);
                     add(EXIT, "Close window\tAlt+F4", false);
                 }
             }
@@ -1622,6 +1626,7 @@ impl App {
             PLAY | STOP_MEDIA | MUTE | AUTOPLAY | SEEK_TO | TRACKING => self.media_command(id),
             ADD => self.add(Tab::new(p)),
             PREFERENCES => self.preferences(),
+            ABOUT => about::show(h, self.cfg.theme),
             TOGGLE => {
                 self.cfg.preferences.quick = !self.cfg.preferences.quick;
                 self.arrange();

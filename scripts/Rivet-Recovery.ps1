@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+# SPDX-License-Identifier: MPL-2.0
 # Only encrypted backups leave memory. Pending passwords are user-protected
 # until verified in a separate vault. A recovery never replaces a live key.
 [CmdletBinding()]

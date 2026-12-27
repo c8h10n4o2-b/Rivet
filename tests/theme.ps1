@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Invoked by qualify.ps1 -ThemeOnly on a Windows 11 interactive desktop.
 # Inspect only this isolated process. Do not save images or change Windows settings.
 Add-Type -AssemblyName System.Drawing
@@ -43,8 +44,13 @@ function Test-MenuTheme($window,$id,$label){
 }
 function Test-ComboTheme {
     Send-RivetCmd $h 66
-    $dlg=[Probe]::Dialog($procR.Id)
-    Assert-Result ($dlg -ne 0) 'Missing Preferences'
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $dlg=[Probe]::Dialog($procR.Id)
+        if($dlg -ne 0 -and [Probe]::IsWindowVisible($dlg)){break}
+        Start-Sleep -Milliseconds 40
+    } while($timer.ElapsedMilliseconds -lt 4000)
+    Assert-Result ($dlg -ne 0 -and [Probe]::IsWindowVisible($dlg)) 'Missing visible Preferences'
     try {
         Assert-Palette $dlg 'Preferences'
         $cb=[Probe]::GetDlgItem($dlg,114)

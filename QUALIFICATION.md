@@ -1,4 +1,21 @@
-# Rivet 1.0.0 candidate with root-authorised updates
+# Rivet 1.0.0 private review
+
+The Windows x64 build includes a version-specific source address, MPL 2.0 and third-party notices in **About Rivet**. The desktop test compared the full text in both panels to the repository files, switched back to the licence and checked the source URL. The guide screenshots use a synthetic photo catalogue and a separate portable profile.
+
+The main regression suite passed with 20,000 entries across eight views. The notification, playback and theme checks also passed. Early runs missed the favourite icon menu and sampled a preferences window before it was visible. The tests now wait for the Windows controls before checking them. The six isolated update scenarios below passed with the new binary resources.
+
+To repeat the desktop checks from the repository root after building, set the Cargo target as described in the [README](README.md). Run each suite in a separate PowerShell process.
+
+```powershell
+$exe = '.\target\x86_64-pc-windows-gnullvm\release\rivet.exe'
+pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $exe
+pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $exe -ThemeOnly
+pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $exe -MediaOnly
+$test = cargo test --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.profile.test -and $_.executable -and $_.target.name -eq 'rivet' }
+pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $test.executable -UpdatesOnly
+```
+
+## Rivet 1.0.0 candidate with root-authorised updates
 
 The tests build an isolated trust root and two disposable signing identities. The existing app trusts the original signer at epoch 1. The next release uses a different signer authorised by the same root at epoch 2. The fixture exercises password-encrypted recovery, Windows key re-protection and signing with a rotated key. It never uses production passwords. The six desktop cases passed. Signed notes replaced untrusted feed text, an altered manifest was rejected before installation, and a modified executable was rejected before exit. Cancellation, rollback after a failed restart, recovery from a locked executable, two windows and tab restoration passed. Rust tests also cover expired, conflicting, altered and older trust records.
 

@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+# SPDX-License-Identifier: MPL-2.0
 # Local packaging only. No tagging, publication or uploads.
 param([Parameter(Mandatory)][string]$NotesFile,[string]$Output)
 $ErrorActionPreference='Stop'
@@ -16,6 +17,7 @@ Push-Location $root
 $saved=$env:RIVET_VERIFY_EXE
 try {
     $commit=Get-SourceCommit
+    & "$PSScriptRoot\Rivet-Notices.ps1" -Check
     cargo test --locked --quiet
     if($LASTEXITCODE){throw 'Tests failed.'}
     $target='x86_64-pc-windows-gnullvm'

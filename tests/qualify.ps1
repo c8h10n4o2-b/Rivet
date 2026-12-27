@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Exercise only the copy of the binary and synthetic data created below.
 param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked","BadManifest")][string]$InstallTest)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
@@ -73,6 +74,15 @@ function Close-RivetTest{[void][Probe]::PostMessage($h,16,0,0);if(!$procR.WaitFo
 
 
 function Assert-Result($ok,$why){if(!$ok){throw $why}}
+function Wait-RivetPopup([IntPtr]$except) {
+ $timer=[Diagnostics.Stopwatch]::StartNew()
+ do {
+  $popup=[Probe]::Popup($procR.Id,$except)
+  if($popup -ne 0){return $popup}
+  Start-Sleep -Milliseconds 30
+ } while($timer.ElapsedMilliseconds -lt 3000)
+ throw "Missing popup in fixture process $($procR.Id)"
+}
 function Measure-Filter($text,$pattern) {
  $q=[Probe]::GetDlgItem($h,22)
  $list=[Probe]::GetDlgItem($h,24)
@@ -107,6 +117,21 @@ try{
  foreach($i in 1..3){[IO.File]::WriteAllText("$small\$i.txt",'abc')}
  Write-Host 'Testing primary, secondary, lock and restart'
  Start-RivetTest $small
+ Send-RivetCmd $h 134
+ $about=[Probe]::Owned($h,'#32770')
+ Assert-Result ($about -ne 0 -and [Probe]::Text($about) -eq 'About Rivet') 'Missing About dialog'
+ try {
+  $version=(Get-Item -LiteralPath "$base\rivet.exe").VersionInfo.ProductVersion
+  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($about,221)) -ceq "https://github.com/c8h10n4o2-b/Rivet/tree/v$version") 'Incorrect source URL'
+  foreach($page in @(@(223,'LICENSE'),@(224,'THIRD-PARTY-NOTICES.txt'),@(223,'LICENSE'))){
+   Send-RivetCmd $about $page[0]
+   $expected=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\$($page[1])")).ReplaceLineEndings()
+   $content=[Text.StringBuilder]::new($expected.Length+2)
+   [void][Probe]::Read([Probe]::GetDlgItem($about,222),13,$content.Capacity,$content)
+   Assert-Result ($content.ToString() -ceq $expected) "Incomplete embedded $($page[1])"
+  }
+ } finally { Send-RivetCmd $about 2 }
+ Write-Host 'Verified source link, MPL and third-party notices'
  $address=[Probe]::GetDlgItem($h,21)
  $tree=[Probe]::GetDlgItem($h,25)
  $here=[Probe]::SendMessage($tree,4362,9,0)
@@ -132,14 +157,17 @@ try{
  [void][Probe]::SendMessage($tree,4363,9,$fav)
  foreach($letter in 73,67){
   [void][Probe]::PostMessage($tree,256,93,0)
-  Start-Sleep -Milliseconds 350
-  # Icon then Colour. Home + Down selects Home and Blue respectively.
-  foreach($key in $letter,36,40,13){
-   [void][Probe]::PostMessage($h,256,$key,0)
-   if($key -eq $letter){Start-Sleep -Milliseconds 240}
-  }
-  Start-Sleep -Milliseconds 300
-  [void][Probe]::PostMessage($h,31,0,0)
+  try {
+   $menu=Wait-RivetPopup 0
+   [void][Probe]::PostMessage($h,256,$letter,0)
+   $null=Wait-RivetPopup $menu
+   # Icon then Colour. Home + Down selects Home and Blue respectively.
+   foreach($key in 36,40,13){[void][Probe]::PostMessage($h,256,$key,0)}
+   $timer=[Diagnostics.Stopwatch]::StartNew()
+   while([Probe]::Popup($procR.Id,0) -ne 0 -and $timer.ElapsedMilliseconds -lt 3000){Start-Sleep -Milliseconds 30}
+   Assert-Result ([Probe]::Popup($procR.Id,0) -eq 0) 'Favourite menu stayed open'
+  } finally { [void][Probe]::PostMessage($h,31,0,0) }
+  Start-Sleep -Milliseconds 150
  }
  Send-RivetCmd $h 30
  Assert-Result ([Probe]::GetDlgItem($h,1005) -ne 0) 'Missing Quick Launch button'
@@ -357,7 +385,14 @@ try{
  Measure-Filter 'needle*.txt' '^200 shown.*20000 checked\s'
  Close-RivetTest
 }finally{
- if($procR -and !$procR.HasExited){[void][Probe]::PostMessage($h,16,0,0);[void]$procR.WaitForExit(2000)}
+ if($procR -and !$procR.HasExited){
+  [void][Probe]::PostMessage($h,31,0,0)
+  [void][Probe]::PostMessage($h,16,0,0)
+  if(!$procR.WaitForExit(3000) -and $procR.Path -eq "$base\rivet.exe"){
+   $procR.Kill()
+   [void]$procR.WaitForExit(2000)
+  }
+ }
  if((Split-Path $base -Parent) -eq $qaRoot -and (Split-Path $base -Leaf) -match '^Rivet-QA-[0-9a-f-]{36}$'){
   Remove-Item -LiteralPath $base -Recurse -Force
  }

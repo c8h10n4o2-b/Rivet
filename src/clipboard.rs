@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use crate::model::{os, wide};
 use std::{io, path::PathBuf, ptr::copy_nonoverlapping};
 use windows_sys::Win32::{

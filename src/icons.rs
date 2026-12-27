@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The Shell only sees synthetic leaf names. Never ask a handler to open a listed item.
 #![allow(unsafe_op_in_unsafe_fn)]
 use crate::{model::wide, search::Row};

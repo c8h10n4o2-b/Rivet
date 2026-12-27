@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Inspect the linked executable without starting it or touching Rivet settings.
 param([Parameter(Mandatory)][string]$Exe, [string]$Preview)
 $ErrorActionPreference='Stop'

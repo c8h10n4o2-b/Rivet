@@ -5,3 +5,6 @@ Rivet 1.0.0
 • Restore your layout, pinned tabs and favourite folders.
 • Preview supported documents, images, audio and video.
 • Review verified release notes and update from the title bar. Rivet checks the signed download and reopens your windows and tabs after restart.
+
+Source and licence (MPL 2.0) for this version
+https://github.com/c8h10n4o2-b/Rivet/tree/v1.0.0

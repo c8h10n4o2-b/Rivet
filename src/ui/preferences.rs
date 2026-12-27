@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::preview_types::{GROUPS, OFFICE, heading, item};
 use windows_sys::Win32::UI::Controls::Dialogs::*;

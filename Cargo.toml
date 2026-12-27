@@ -1,7 +1,10 @@
+# SPDX-License-Identifier: MPL-2.0
 [package]
 name = "rivet"
 version = "1.0.0"
 edition = "2024"
+license = "MPL-2.0"
+repository = "https://github.com/c8h10n4o2-b/Rivet"
 publish = false
 
 [dependencies]

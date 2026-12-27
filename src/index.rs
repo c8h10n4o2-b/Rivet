@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Read the local Windows Search catalog through the built-in ADO provider.
 use crate::model::wide;
 use std::{

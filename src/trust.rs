@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Root-signed release authority, with a persisted lower bound on trust epochs.
 use crate::{model, signature, updates};
 use serde::{Deserialize, Serialize};

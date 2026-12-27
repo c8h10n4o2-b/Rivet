@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Run from qualify.ps1 -MediaOnly with a fresh portable profile.
 # Use silent synthetic waveforms. No user files, sound or clipboard changes.
 $folder=Join-Path $base 'Playback'

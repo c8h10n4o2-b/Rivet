@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Run through qualify.ps1 -UpdatesOnly using the cargo test executable.
 # Only the #[cfg(test)] build can serve this simulated release.
 function Assert-Badge($owner) {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The old, trusted binary acts as a temporary helper. Session data goes
 //! over inherited pipes only. Never accept a destination or command from a URL.
 use crate::{

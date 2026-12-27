@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Dot-source only from the maintainer tools.
 $vault=Join-Path $root '.rivet-signing'
 $format=[Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob

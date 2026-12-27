@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Used by qualify.ps1 with ONLY the offline fixture built by build-update.ps1.
 $fixture=Join-Path (Split-Path $PSScriptRoot -Parent) 'target\update-test'
 $bin="$base\rivet.exe"

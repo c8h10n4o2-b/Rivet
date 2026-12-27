@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! On-demand preview. One in-flight decode per window, with only the latest
 //! selection pending. Office preview handlers run in a separate process.
 #![allow(unsafe_op_in_unsafe_fn)]

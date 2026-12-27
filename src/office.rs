@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Supervise only Rivet's own disposable broker. Never terminate Office.
 mod host;
 use crate::{

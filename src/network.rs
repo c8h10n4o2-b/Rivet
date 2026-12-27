@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! A bare UNC host is a virtual folder. Rust only considers UNC paths with
 //! both a host and a share absolute, so never join a host to the active drive.
 use crate::model::wide;

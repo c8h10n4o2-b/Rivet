@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Detached IEEE-P1363 signature matching scripts/sign-release.ps1.
 //! CNG verifies the pinned release key. No private material is shipped.
 use std::ptr::{null, null_mut};

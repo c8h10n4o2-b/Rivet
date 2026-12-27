@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Dedicated child so a drag can never start on the tree's scrollbar.
 use super::*;
 

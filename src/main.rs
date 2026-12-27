@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #![windows_subsystem = "windows"]
 mod art;
 mod clipboard;

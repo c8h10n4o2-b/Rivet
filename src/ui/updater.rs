@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The main message pump owns one check across all windows. Only an explicit
 //! command opens the modal review, which polls the same worker while open.
 use super::*;

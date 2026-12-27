@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+# SPDX-License-Identifier: MPL-2.0
 # Offline release signer. Only the public CNG blob belongs in source control.
 [CmdletBinding(DefaultParameterSetName='Sign')]
 param(

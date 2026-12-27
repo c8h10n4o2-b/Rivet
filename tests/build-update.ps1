@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Build a disposable pair of genuine Windows apps, replacing only the network
 # source in an isolated copy. Never use the real signing key in this fixture.
 $ErrorActionPreference='Stop'
@@ -6,7 +7,7 @@ $qa=Join-Path $root 'target\update-test'
 $src=Join-Path $qa 'src'
 $feed=Join-Path $qa 'feed'
 New-Item -ItemType Directory -Force -Path $qa,$src,"$qa\scripts",$feed,"$qa\old" | Out-Null
-foreach($f in 'build.rs','Cargo.toml','Cargo.lock','rivet.manifest.in','preferences.rc'){Copy-Item -LiteralPath "$root\$f" -Destination $qa}
+foreach($f in 'build.rs','Cargo.toml','Cargo.lock','rivet.manifest.in','preferences.rc','LICENSE','THIRD-PARTY-NOTICES.txt'){Copy-Item -LiteralPath "$root\$f" -Destination $qa}
 Copy-Item -Path "$root\src\*.rs" -Destination $src
 foreach($folder in 'ui','office','ops','search','preview','media'){
     if(Test-Path -LiteralPath "$root\src\$folder"){Copy-Item -LiteralPath "$root\src\$folder" -Recurse -Force -Destination $src}

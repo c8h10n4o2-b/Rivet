@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+# SPDX-License-Identifier: MPL-2.0
 # Run with the encrypted root backup on a trusted maintainer system.
 [CmdletBinding()]
 param([switch]$Bootstrap,[string]$Directory,[string]$Output,[string]$ReleasePublic,[ValidateRange(1,366)][int]$Days=365)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Public GitHub Releases. Fixed endpoints, bounded downloads and no tokens.
 use serde::Deserialize;
 use std::{

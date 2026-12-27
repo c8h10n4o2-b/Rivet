@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Small premultiplied Win32 image lists. All artwork is local and DPI-scaled.
 #![allow(unsafe_op_in_unsafe_fn)]
 use crate::model::wide;

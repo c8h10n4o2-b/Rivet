@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::preview::{Output, Picture};
 pub(super) const PANE_DIVIDER: usize = 34;
