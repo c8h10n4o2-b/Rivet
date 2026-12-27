@@ -1,4 +1,4 @@
-# Rivet user guide
+# <img src="images/rivet.png" width="40" height="40" align="left" alt=""> Rivet user guide
 
 [Back to Rivet](../README.md)
 

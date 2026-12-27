@@ -1,4 +1,4 @@
-# Rivet branding policy
+# <img src="docs/images/rivet.png" width="40" height="40" align="left" alt=""> Rivet branding policy
 
 The Rivet name, hexagonal rivet icon and “Project Rivet” identify this project and its official builds. This policy explains how to use those identifiers without misleading users about who made, signed or supports a build.
 

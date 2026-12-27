@@ -1,14 +1,23 @@
-# Rivet
+<h1 align="center">
+  <img src="docs/images/rivet.png" width="128" height="128" alt=""><br>
+  Rivet
+</h1>
 
-**A native, tabbed file manager for Windows 11 x64, written in Rust.**
+<p align="center"><strong>A native, tabbed file manager for Windows 11 x64, written in Rust.</strong></p>
 
-Keep several folders open, search across a directory tree and preview a file without leaving the list. Rivet runs from a single executable alongside Windows Explorer.
-
-[User guide](docs/GUIDE.md) · [Build from source](#build-from-source) · [Release notes](RELEASE-NOTES.md) · [MPL 2.0](LICENSE)
+<p align="center">
+  <a href="https://github.com/c8h10n4o2-b/Rivet/releases">Releases</a> ·
+  <a href="docs/GUIDE.md">User guide</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="RELEASE-NOTES.md">Release notes</a> ·
+  <a href="LICENSE">MPL 2.0</a>
+</p>
 
 ![Rivet in dark mode with four tabs, a pinned folder, colour-coded favourites and a preview of film notes](docs/images/preview.png)
 
 ## Get started
+
+Keep several folders open, search across a directory tree and preview a file without leaving the list. Rivet runs from a single executable alongside Windows Explorer.
 
 Rivet 1.0.0 is in review. You can [build it locally](#build-from-source). Signed builds will appear on [GitHub Releases](https://github.com/c8h10n4o2-b/Rivet/releases) once published.
 
