@@ -3,6 +3,7 @@ mod art;
 mod clipboard;
 mod icons;
 mod index;
+mod install;
 mod media;
 mod model;
 mod network;
@@ -11,6 +12,7 @@ mod ops;
 mod preview;
 mod preview_types;
 mod search;
+mod signature;
 mod ui;
 mod updates;
 fn main() {

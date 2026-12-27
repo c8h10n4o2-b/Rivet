@@ -1,14 +1,31 @@
 # Rivet 1.0.0 candidate
 
-Native x64 file manager for Windows 11. Run `dist\candidate\Rivet.exe` directly for this candidate. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
+Native x64 file manager for Windows 11. Run `dist\candidate\Rivet.exe` directly for this candidate. This local build runs as the current user and includes a detached release signature. It leaves Explorer registration and system policy alone.
 
 ## Updates
 
 Rivet checks public GitHub Releases 12 seconds after primary startup and every 24 hours while running. To turn this off, clear **Automatically check GitHub for updates** in **User Preferences**. **Check for updates** in the main menu works either way. File browsing still works offline.
 
-A newer stable version adds a small **Update** button immediately to the left of Minimise. Select it to compare versions and read the notes. **View release on GitHub** opens the tagged release. **Download update** opens its portable executable in your browser. Close all Rivet windows before replacing the executable. Keep your previous copy for rollback. Rivet never runs the download.
+A newer stable version adds an **Update** button to the left of Minimise. Open it to review the release notes. **Download & restart** downloads the release and verifies its signature before Rivet closes. Cancel during download to keep the running version. Finish file operations and edits first. Close separately launched copies of Rivet. Windows opened with Ctrl+N can stay open.
 
-Maintainers should publish releases at `c8h10n4o2-b/Rivet` with a stable tag such as `v1.0.1`, matching the build version. Attach the x64 binary as `Rivet.exe` and include release notes. Rivet shows notes without a download button enabled if the asset is missing.
+Rivet restores tabs, history, filters and window layouts across an update, even when your normal startup uses a locked layout or default tabs. If the new version fails to initialise its windows, the helper attempts to restore the original build and session. Automatic rollback covers startup only. Keep a separate backup for issues discovered later.
+
+In-place updates require a writable local directory and the filename `Rivet.exe`. **View release on GitHub** opens the release page for manual recovery. Each release needs both `Rivet.exe` and `Rivet.exe.sig`. Missing assets disable automatic installation. The signature authenticates the Windows x64 binary and version to Rivet. Windows may still show an unknown publisher because this build lacks an Authenticode certificate.
+
+## Signing a release
+
+Build with the same version in Cargo and the Windows product metadata. Sign the final binary after any resource edits. In PowerShell 7.2 or later run
+
+```powershell
+.\scripts\sign-release.ps1 -Exe .\dist\candidate\Rivet.exe
+.\scripts\sign-release.ps1 -Exe .\dist\candidate\Rivet.exe -VerifyOnly
+$env:RIVET_VERIFY_EXE = (Resolve-Path .\dist\candidate\Rivet.exe).Path
+cargo test --locked signature::tests::signed_build -- --ignored
+```
+
+When authorised to publish, use a matching stable tag such as `v1.0.1` at `c8h10n4o2-b/Rivet` and attach both files with those exact names. Keep the version immutable. Signing does not publish anything.
+
+The public trust anchor is `src/release-public.bin`. The private material in `.rivet-signing/release.dpapi` is encrypted for the signing Windows profile and excluded from Git. Never package that folder. Preserve the key and profile with a secure recovery plan before distribution. A copy of the encrypted file alone may be unusable on a new machine. A lost key prevents trusted upgrades to existing installations. The signer's `-Initialize` option is only for a new trust root and refuses to overwrite existing keys.
 
 ## Network addresses
 

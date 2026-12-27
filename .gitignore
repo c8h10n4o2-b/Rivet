@@ -1,4 +1,9 @@
 /.tools/
+/.rivet-signing/
+*.dpapi
+*.pfx
+*.p12
+*.key
 /.rivet-git/
 /target/
 /dist/

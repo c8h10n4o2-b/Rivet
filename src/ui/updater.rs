@@ -1,6 +1,7 @@
 //! The main message pump owns one check across all windows. Only an explicit
 //! command opens the modal review, which polls the same worker while open.
 use super::*;
+use crate::install::{self, Prepared, Session, Window};
 use crate::updates::{self, INSTALLED, Outcome};
 use std::sync::mpsc::TryRecvError;
 
@@ -67,12 +68,46 @@ impl Checker {
         }
         self.changed = false;
     }
-    pub(super) unsafe fn review(&mut self, owner: H, mode: u8, manual: bool) {
+    pub(super) unsafe fn review(
+        &mut self,
+        apps: &mut [App],
+        index: usize,
+        manual: bool,
+        portable: bool,
+    ) -> bool {
+        let owner = apps[index].h;
+        let mode = apps[index].cfg.theme;
+        let blocked = if apps[0].file.is_none() {
+            Some("Start the update from the primary Rivet session.")
+        } else if other_instance() {
+            Some(
+                "Close separately launched copies of Rivet before updating. Ctrl+N windows can stay open.",
+            )
+        } else if apps.iter().any(|a| a.op.is_some() || a.prompt.is_some()) {
+            Some("Finish any file operations and edits, then reopen the update.")
+        } else {
+            None
+        };
+        let snapshot = Session::new(
+            apps.iter()
+                .map(|a| Window::capture(&a.cfg, a.capture()))
+                .collect(),
+            portable,
+            index,
+        );
+        // The modal loop pauses our outer command queue, including in Ctrl+N windows.
+        for a in apps.iter().filter(|a| a.h != owner) {
+            EnableWindow(a.h, 0);
+        }
         if manual {
             self.start();
         }
         let mut state = Dialog {
             checker: self,
+            snapshot: Some(snapshot),
+            blocked,
+            transfer: None,
+            prepared: None,
             mode,
             dark: false,
             heading: null_mut(),
@@ -84,11 +119,53 @@ impl Checker {
             Some(dialog),
             &mut state as *mut _ as _,
         );
+        for a in apps.iter().filter(|a| a.h != owner) {
+            EnableWindow(a.h, 1);
+        }
         if !state.heading.is_null() {
             DeleteObject(state.heading);
         }
         if r < 0 {
             error(owner, std::io::Error::last_os_error());
+        }
+        if state.prepared.is_some() && other_instance() {
+            error(
+                owner,
+                "Another Rivet process started. Close it and try again.",
+            );
+            return false;
+        }
+        if let Some(prepared) = state.prepared
+            && apps[0].save(false)
+        {
+            match prepared.commit() {
+                Ok(()) => return true,
+                Err(e) => error(
+                    owner,
+                    format!("Couldn’t restart Rivet. The original is still running.\n{e}"),
+                ),
+            }
+        }
+        false
+    }
+}
+
+// Ctrl+N windows share this process and are part of the restart snapshot.
+// A separate launch owns its own tabs and may still have the image mapped.
+unsafe fn other_instance() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return true;
+    };
+    let mut h = null_mut();
+    loop {
+        h = FindWindowExW(null_mut(), h, CLASS, null());
+        if h.is_null() {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, &mut pid);
+        if pid != std::process::id() && install::same_process(pid, &exe).is_some() {
+            return true;
         }
     }
 }
@@ -101,14 +178,51 @@ fn fetch() -> Outcome {
     updates::check()
 }
 
+struct Transfer {
+    rx: Receiver<Result<Prepared, &'static str>>,
+    progress: Arc<std::sync::atomic::AtomicUsize>,
+    cancelled: Arc<AtomicBool>,
+}
+impl Transfer {
+    fn start(tag: String, snapshot: Session) -> Self {
+        let (tx, rx) = channel();
+        let progress = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let bytes = progress.clone();
+        let stop = cancelled.clone();
+        let _ = std::thread::Builder::new()
+            .name("signed-update".into())
+            .spawn(move || {
+                let _ = tx.send(install::prepare(tag, snapshot, &|n| {
+                    bytes.store(n, Ordering::Relaxed);
+                    !stop.load(Ordering::Relaxed)
+                }));
+            });
+        Self {
+            rx,
+            progress,
+            cancelled,
+        }
+    }
+}
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
 struct Dialog {
+    snapshot: Option<Session>,
+    blocked: Option<&'static str>,
+    transfer: Option<Transfer>,
+    prepared: Option<Prepared>,
     checker: *mut Checker,
     mode: u8,
     dark: bool,
     heading: HFONT,
 }
 
-unsafe fn display(h: H, checker: &Checker) {
+unsafe fn display(h: H, state: *mut Dialog) {
+    let checker = &*(*state).checker;
     let mut installed = format!("Installed v{INSTALLED}");
     let mut download = false;
     let busy = checker.pending.is_some();
@@ -122,14 +236,14 @@ unsafe fn display(h: H, checker: &Checker) {
         match &checker.result {
             Ok(Some(r)) => {
                 installed.push_str(&format!("    →    Available {}", r.tag));
-                download = r.download.is_some();
+                download = r.signed && (*state).blocked.is_none();
                 (
                     format!("Rivet {} is available", r.tag),
                     r.notes.as_str(),
-                    if download {
-                        "Download opens in your browser. Close Rivet before replacing the executable."
+                    if !r.signed {
+                        "Signed files are unavailable. Open the release page for details."
                     } else {
-                        "This release has no Rivet.exe download. Check the release page for details."
+                        (*state).blocked.unwrap_or("Rivet will verify the download, restart and reopen your windows and tabs.")
                     },
                 )
             }
@@ -190,7 +304,7 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
         let pad = (GetDpiForWindow(h) as i32 * 10 + 48) / 96;
         InflateRect(&mut inset, -pad, -pad);
         send(edit, EM_SETRECT, 0, ptr(&inset));
-        display(h, &*(*state).checker);
+        display(h, state);
         if (*(*state).checker).pending.is_some() {
             SetTimer(h, 1, 100, None);
         }
@@ -218,10 +332,43 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
             FillRect(item.hDC, &item.rcItem, brush);
             DrawIconEx(item.hDC, 0, 0, icon, size, size, 0, null_mut(), DI_NORMAL);
         }
+        WM_TIMER if w == 2 => {
+            let Some(transfer) = &(*state).transfer else {
+                return 1;
+            };
+            match transfer.rx.try_recv() {
+                Ok(Ok(staged)) => {
+                    (*state).prepared = Some(staged);
+                    EndDialog(h, 1);
+                }
+                Err(TryRecvError::Empty) => {
+                    let n = transfer.progress.load(Ordering::Relaxed);
+                    let status = match n {
+                        usize::MAX => "Signature verified. Preparing restart…".to_string(),
+                        0 => "Downloading the signed update…".to_string(),
+                        _ => format!(
+                            "Downloaded {} KiB · You can cancel before restart.",
+                            n.div_ceil(1024)
+                        ),
+                    };
+                    set(GetDlgItem(h, 215), status);
+                }
+                failure => {
+                    KillTimer(h, 2);
+                    let msg = match failure {
+                        Ok(Err(msg)) => msg,
+                        _ => "The update was interrupted. Please try again.",
+                    };
+                    set(GetDlgItem(h, 215), msg);
+                    set(GetDlgItem(h, IDCANCEL), "Close");
+                    EnableWindow(GetDlgItem(h, 216), 1);
+                }
+            }
+        }
         WM_TIMER if w == 1 => {
             if (*(*state).checker).poll() {
                 KillTimer(h, 1);
-                display(h, &*(*state).checker);
+                display(h, state);
             }
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
@@ -241,13 +388,23 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
                     return 1;
                 }
                 let release = checker.result.as_ref().ok().and_then(|r| r.as_ref());
-                let url = if id == 216 {
-                    updates::page(release)
-                } else if let Some(u) = release.and_then(|r| r.download.clone()) {
-                    u
-                } else {
+                if id == 217 {
+                    if let Some(release) = release
+                        && release.signed
+                        && (*state).blocked.is_none()
+                        && let Some(snapshot) = (*state).snapshot.take()
+                    {
+                        let tag = release.tag.clone();
+                        EnableWindow(GetDlgItem(h, 217), 0);
+                        EnableWindow(GetDlgItem(h, 216), 0);
+                        SetFocus(GetDlgItem(h, IDCANCEL));
+                        set(GetDlgItem(h, 215), "Downloading the signed update…");
+                        (*state).transfer = Some(Transfer::start(tag, snapshot));
+                        SetTimer(h, 2, 100, None);
+                    }
                     return 1;
-                };
+                }
+                let url = updates::page(release);
                 if ShellExecuteW(
                     h,
                     w!("open"),

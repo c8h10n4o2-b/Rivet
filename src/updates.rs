@@ -1,4 +1,4 @@
-//! Public GitHub Releases. No credentials, arbitrary hosts or executable handling.
+//! Public GitHub Releases. Fixed endpoints, bounded downloads and no tokens.
 use serde::Deserialize;
 use std::{
     ffi::c_void,
@@ -31,7 +31,7 @@ struct Asset {
 pub struct Release {
     pub tag: String,
     pub notes: String,
-    pub download: Option<String>,
+    pub signed: bool,
 }
 pub fn page(release: Option<&Release>) -> String {
     let base = format!("https://github.com/{REPO}/releases");
@@ -41,7 +41,7 @@ pub fn page(release: Option<&Release>) -> String {
     }
 }
 
-fn version(s: &str) -> Option<[u32; 3]> {
+pub(crate) fn version(s: &str) -> Option<[u32; 3]> {
     let mut parts = s.strip_prefix('v').unwrap_or(s).split('.');
     let mut numbers = [0; 3];
     for n in &mut numbers {
@@ -63,12 +63,12 @@ fn parse(bytes: &[u8], installed: &str) -> Outcome {
     {
         return Ok(None);
     }
-    // Never pass untrusted URLs or filenames from release notes to ShellExecute.
-    let download = m
-        .assets
-        .iter()
-        .any(|a| a.state == "uploaded" && a.name == "Rivet.exe")
-        .then(|| format!("https://github.com/{REPO}/releases/download/{tag}/Rivet.exe"));
+    let uploaded = |name: &str| {
+        m.assets
+            .iter()
+            .any(|a| a.state == "uploaded" && a.name == name)
+    };
+    let signed = uploaded("Rivet.exe") && uploaded("Rivet.exe.sig");
     let mut notes = String::new();
     for line in m.body.as_deref().unwrap_or("").lines() {
         if notes.len() + line.len() > 32_000 {
@@ -87,11 +87,7 @@ fn parse(bytes: &[u8], installed: &str) -> Outcome {
     if notes.trim().is_empty() {
         notes = "No release notes were provided.".into();
     }
-    Ok(Some(Release {
-        tag,
-        notes,
-        download,
-    }))
+    Ok(Some(Release { tag, notes, signed }))
 }
 
 struct Handle(*mut c_void);
@@ -111,6 +107,38 @@ fn handle(p: *mut c_void) -> Result<Handle, &'static str> {
 }
 
 pub fn check() -> Outcome {
+    let bytes = get(
+        &format!("/repos/{REPO}/releases/latest"),
+        false,
+        512 * 1024,
+        &|_| true,
+    )?;
+    parse(&bytes, INSTALLED)
+}
+
+pub const MAX_IMAGE: usize = 64 * 1024 * 1024;
+pub fn download(
+    tag: &str,
+    progress: &dyn Fn(usize) -> bool,
+) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
+    if version(tag).ok_or(INVALID)? <= version(INSTALLED).ok_or(INVALID)? {
+        return Err(INVALID);
+    }
+    let base = format!("/{REPO}/releases/download/{tag}/Rivet.exe");
+    let signature = get(&format!("{base}.sig"), true, 64, progress)?;
+    if signature.len() != 64 || !progress(0) {
+        return Err("Missing signature or cancelled update.");
+    }
+    let image = get(&base, true, MAX_IMAGE, progress)?;
+    Ok((image, signature))
+}
+
+fn get(
+    path: &str,
+    asset: bool,
+    limit: usize,
+    progress: &dyn Fn(usize) -> bool,
+) -> Result<Vec<u8>, &'static str> {
     let start = Instant::now();
     unsafe {
         let session = handle(WinHttpOpen(
@@ -125,11 +153,15 @@ pub fn check() -> Outcome {
         }
         let connection = handle(WinHttpConnect(
             session.0,
-            w!("api.github.com"),
+            if asset {
+                w!("github.com")
+            } else {
+                w!("api.github.com")
+            },
             INTERNET_DEFAULT_HTTPS_PORT,
             0,
         ))?;
-        let path = crate::model::wide(format!("/repos/{REPO}/releases/latest"));
+        let path = crate::model::wide(path);
         let req = handle(WinHttpOpenRequest(
             connection.0,
             w!("GET"),
@@ -139,7 +171,12 @@ pub fn check() -> Outcome {
             null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        // Release assets redirect to GitHub’s HTTPS CDN. Metadata never redirects.
+        let policy = if asset {
+            WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+        } else {
+            WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+        };
         if WinHttpSetOption(
             req.0,
             WINHTTP_OPTION_REDIRECT_POLICY,
@@ -148,7 +185,11 @@ pub fn check() -> Outcome {
         ) == 0
             || WinHttpSendRequest(
                 req.0,
-                w!("Accept: application/vnd.github+json\r\n"),
+                if asset {
+                    w!("Accept: application/octet-stream\r\n")
+                } else {
+                    w!("Accept: application/vnd.github+json\r\n")
+                },
                 u32::MAX,
                 null(),
                 0,
@@ -174,6 +215,7 @@ pub fn check() -> Outcome {
         }
         match status {
             200 => (),
+            404 if asset => return Err("Release files are missing. The current version was kept."),
             404 => {
                 return Err(
                     "No public release was found for Rivet. The repository or release may not be public yet.",
@@ -186,7 +228,10 @@ pub fn check() -> Outcome {
         let mut chunk = [0u8; 8192];
         loop {
             let mut count = 0;
-            if start.elapsed() > Duration::from_secs(20)
+            if !progress(data.len()) {
+                return Err("Update cancelled.");
+            }
+            if start.elapsed() > Duration::from_secs(if asset { 180 } else { 20 })
                 || WinHttpReadData(
                     req.0,
                     chunk.as_mut_ptr().cast(),
@@ -199,12 +244,12 @@ pub fn check() -> Outcome {
             if count == 0 {
                 break;
             }
-            if data.len() + count as usize > 512 * 1024 {
+            if data.len() + count as usize > limit {
                 return Err(INVALID);
             }
             data.extend_from_slice(&chunk[..count as usize]);
         }
-        parse(&data, INSTALLED)
+        Ok(data)
     }
 }
 
@@ -214,7 +259,7 @@ pub fn sample() -> Outcome {
     let data = serde_json::json!({
         "tag_name":format!("v{major}.{}.0", minor+1),"draft":false,"prerelease":false,
         "body":"## Navigation\n\n- Reveal the active folder in the tree as you browse.\n- Reuse recent share listings when you return to a server.\n\n## Updates\n\n- Review new releases from the title bar.\n- Choose whether to check automatically in User Preferences.\n\nSample release for interface testing.",
-        "assets":[{"name":"Rivet.exe","state":"uploaded"}]
+        "assets":[{"name":"Rivet.exe.sig","state":"uploaded"},{"name":"Rivet.exe","state":"uploaded"}]
     });
     parse(&serde_json::to_vec(&data).unwrap(), INSTALLED)
 }
@@ -224,7 +269,7 @@ mod tests {
     use super::*;
     fn release(tag: &str) -> serde_json::Value {
         serde_json::json!({"tag_name":tag,"draft":false,"prerelease":false,"body":"## Changes\n- Fast folders\u{0}",
-            "assets":[{"name":"Rivet.exe","state":"uploaded","browser_download_url":"file:///other"}]})
+            "assets":[{"name":"Rivet.exe.sig","state":"uploaded"},{"name":"Rivet.exe","state":"uploaded","browser_download_url":"file:///other"}]})
     }
     fn read(v: &serde_json::Value) -> Outcome {
         parse(&serde_json::to_vec(v).unwrap(), "1.9.2")
@@ -257,15 +302,12 @@ mod tests {
         let mut m = release("v1.10.0");
         let r = read(&m).unwrap().unwrap();
         assert_eq!(r.notes, "Changes\r\n• Fast folders\r\n");
-        assert_eq!(
-            r.download.unwrap(),
-            format!("https://github.com/{REPO}/releases/download/v1.10.0/Rivet.exe")
-        );
+        assert!(r.signed);
         m["assets"][0]["state"] = "new".into();
-        assert!(read(&m).unwrap().unwrap().download.is_none());
+        assert!(!read(&m).unwrap().unwrap().signed);
         m["assets"][0]["state"] = "uploaded".into();
         m["assets"][0]["name"] = "../Rivet.exe".into();
         m["body"] = serde_json::Value::Null;
-        assert!(read(&m).unwrap().unwrap().download.is_none());
+        assert!(!read(&m).unwrap().unwrap().signed);
     }
 }

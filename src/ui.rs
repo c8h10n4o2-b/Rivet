@@ -576,9 +576,18 @@ impl App {
     fn dip(&self, v: i32) -> i32 {
         (v * 96 + if v < 0 { -self.dpi / 2 } else { self.dpi / 2 }) / self.dpi
     }
-    unsafe fn create(mut cfg: Config, file: Option<PathBuf>, secondary: bool) -> Self {
-        let mut layout = cfg.layout.clone();
-        if secondary {
+    unsafe fn create(cfg: Config, file: Option<PathBuf>, secondary: bool) -> Self {
+        Self::build(cfg, file, secondary, None)
+    }
+    unsafe fn build(
+        mut cfg: Config,
+        file: Option<PathBuf>,
+        secondary: bool,
+        resume: Option<Layout>,
+    ) -> Self {
+        let restoring = resume.is_some();
+        let mut layout = resume.unwrap_or_else(|| cfg.layout.clone());
+        if secondary && !restoring {
             layout.pos[0] = layout.pos[0].saturating_add(36);
             layout.pos[1] = layout.pos[1].saturating_add(36);
             layout.source_dpi = 0;
@@ -763,8 +772,10 @@ impl App {
         let icon_size = a.px(16);
         a.view.icons.attach(l, icon_size);
         a.change_view(a.layout.view);
-        ShowWindow(hwnd, if a.layout.max { SW_MAXIMIZE } else { SW_SHOW });
-        focus(l);
+        if !restoring {
+            ShowWindow(hwnd, if a.layout.max { SW_MAXIMIZE } else { SW_SHOW });
+            focus(l);
+        }
         a
     }
     unsafe fn control(&mut self, id: usize, class: *const u16, title: &str, style: u32) {
@@ -2183,9 +2194,10 @@ pub fn run() {
             error(null_mut(), std::io::Error::last_os_error());
             return;
         }
-        let mut portable = false;
+        let mut resume = crate::install::dispatch();
+        let mut portable = resume.as_ref().is_some_and(|s| s.portable);
         let mut arg = None;
-        for s in std::env::args_os().skip(1) {
+        for s in std::env::args_os().skip(if resume.is_some() { 2 } else { 1 }) {
             if s == "--portable" {
                 portable = true
             } else if let Ok(p) = network::resolve(None, s.as_ref()) {
@@ -2198,6 +2210,7 @@ pub fn run() {
             arg = Some(PathBuf::from(root));
         }
         let path = settings(portable);
+        portable = path == settings(true);
         use std::hash::{Hash, Hasher};
         let mut key = std::hash::DefaultHasher::new();
         path.to_string_lossy().to_lowercase().hash(&mut key);
@@ -2205,7 +2218,11 @@ pub fn run() {
         let mutex =
             windows_sys::Win32::System::Threading::CreateMutexW(null(), 0, wide(handle).as_ptr());
         let secondary = mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS;
+        if resume.is_some() && secondary {
+            return;
+        }
         let (mut cfg, file) = match Config::read(&path) {
+            Err(_) if resume.is_some() => return,
             Ok(c) => (c, Some(path)),
             Err(e) => {
                 error(
@@ -2224,11 +2241,41 @@ pub fn run() {
             cfg.tabs = vec![Tab::new(p)];
             cfg.active = 0
         }
-        let mut apps = vec![App::create(
-            cfg,
-            if secondary { None } else { file },
-            secondary,
-        )];
+        let mut apps = if let Some(s) = resume.as_mut() {
+            let mut apps = Vec::new();
+            for (i, win) in std::mem::take(&mut s.windows).into_iter().enumerate() {
+                let mut current = cfg.clone();
+                let layout = win.restore(&mut current);
+                apps.push(App::build(
+                    current,
+                    if i == 0 { file.clone() } else { None },
+                    i != 0,
+                    Some(layout),
+                ));
+            }
+            if crate::install::acknowledge(s).is_err() {
+                return;
+            }
+            for app in &apps {
+                ShowWindow(app.h, if app.layout.max { SW_MAXIMIZE } else { SW_SHOW });
+            }
+            let active = &apps[s.active];
+            SetForegroundWindow(active.h);
+            focus(active.c[LIST]);
+            if s.rollback {
+                error(
+                    active.h,
+                    "The update could not start. Rivet restored your previous version and session.",
+                );
+            }
+            apps
+        } else {
+            vec![App::create(
+                cfg,
+                if secondary { None } else { file },
+                secondary,
+            )]
+        };
         let mut checker = updater::Checker::new(!secondary);
         let mut msg = MSG::default();
         while !apps.is_empty() && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -2281,7 +2328,10 @@ pub fn run() {
                 }
                 match e {
                     Event::Cmd(id @ (UPDATES | REVIEW_UPDATE)) => {
-                        checker.review(h, apps[i].cfg.theme, id == UPDATES);
+                        if checker.review(&mut apps, i, id == UPDATES, portable) {
+                            apps.clear();
+                            break;
+                        }
                     }
                     Event::Close => {
                         if apps[i].op.is_some() {

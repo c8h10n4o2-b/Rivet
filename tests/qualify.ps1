@@ -1,5 +1,5 @@
 # Exercise only the copy of the binary and synthetic data created below.
-param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly)
+param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked")][string]$InstallTest)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
 $base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'
@@ -96,6 +96,7 @@ New-Item -ItemType Directory -Force -Path $qaRoot | Out-Null
 New-Item -ItemType Directory -Path $base,$small,$large | Out-Null
 Copy-Item -LiteralPath $Exe -Destination "$base\rivet.exe"
 try{
+ if($InstallTest){. "$PSScriptRoot\install.ps1";return}
  if($UpdatesOnly){. "$PSScriptRoot\updates.ps1";return}
  if($ThemeOnly){. "$PSScriptRoot\theme.ps1";return}
  if($MediaOnly){. "$PSScriptRoot\media.ps1";return}

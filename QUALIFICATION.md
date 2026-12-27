@@ -1,4 +1,20 @@
-# Rivet 1.0.0 candidate with public release checks
+# Rivet 1.0.0 candidate with signed self-updates
+
+The x64 build is 1,707,008 bytes. All 32 regular Rust tests passed. The additional signed-build test accepted the packaged executable and rejected a changed byte and a different version. The desktop notification and general regression suites passed. The signed build showed 2,695,168 bytes of idle private working set and 0 ms CPU in a five-second sample before the scheduled check. The 20,000-item folder took 177 ms to list in that run.
+
+Two disposable optimised builds used a local feed and a separate test key. The update from 1.0.0 to 1.0.1 reopened both windows and their tabs at their original positions. A forced startup failure and a locked installation both recovered the original executable and session. Cancellation and altered bytes left the old process running. Each successful restart removed the temporary helper. The tests ran with portable settings. A real GitHub asset download, a physical mixed-DPI transition and power loss during replacement remain unverified.
+
+Run the isolated replacement tests from the project root in the Windows development shell. The fixture builds use a separate ignored target directory. Run each case in its own PowerShell process.
+
+```powershell
+.\tests\build-update.ps1
+foreach ($case in 'Success','Rollback','Locked','Reject','Cancel') {
+    pwsh -NoProfile -File .\tests\qualify.ps1 -Exe .\target\update-test\old\Rivet.exe -InstallTest $case
+    if ($LASTEXITCODE) { throw "Failed $case" }
+}
+```
+
+# Earlier Rivet 1.0.0 candidate with public release checks
 
 The x64 candidate is 1,613,824 bytes. All 30 regular Rust tests passed. The separate update fixture passed on the Windows desktop. The private-station clipboard test and standalone benchmark stayed skipped.
 

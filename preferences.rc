@@ -43,7 +43,7 @@ BEGIN
     CONTROL "", 214, "Edit", 0x50210844, 12, 62, 316, 118
     LTEXT "", 215, 12, 188, 316, 21
     PUSHBUTTON "View release on &GitHub", 216, 12, 213, 105, 18
-    DEFPUSHBUTTON "Cancel", 2, 185, 213, 53, 18
-    PUSHBUTTON "&Download update", 217, 243, 213, 85, 18
+    DEFPUSHBUTTON "Cancel", 2, 165, 213, 53, 18
+    PUSHBUTTON "&Download && restart", 217, 223, 213, 105, 18
 END
 
