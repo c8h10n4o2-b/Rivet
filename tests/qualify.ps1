@@ -1,0 +1,125 @@
+# Exercise only the copy of the binary and synthetic data created below.
+param([Parameter(Mandatory)][string]$Exe)
+$base=Join-Path ([IO.Path]::GetTempPath()) ("Rivet-QA-"+[guid]::NewGuid())
+$small=Join-Path $base 'Small'
+$large=Join-Path $base 'Large'
+$ErrorActionPreference='Stop'
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class Probe {
+[DllImport("kernel32.dll",SetLastError=true)]static extern bool K32GetProcessMemoryInfo(IntPtr h, [Out] ulong[] buffers, int cb);
+public static ulong PrivateWS(IntPtr h){ulong[] a=new ulong[12];if(!K32GetProcessMemoryInfo(h,a,96))throw new System.ComponentModel.Win32Exception();return a[10];}
+[DllImport("user32")] public static extern bool IsZoomed(IntPtr h);
+[DllImport("user32")]public static extern IntPtr GetDlgItem(IntPtr h,int i);
+[DllImport("user32")]public static extern IntPtr FindWindowEx(IntPtr p, IntPtr prev,string cls,string title);
+[DllImport("user32")]public static extern int GetWindowThreadProcessId(IntPtr h,out int p);
+[DllImport("user32")]public static extern bool GetWindowRect(IntPtr h, out RECT r);
+[DllImport("user32")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int height,bool repaint);
+[DllImport("user32")]public static extern bool ShowWindow(IntPtr h,int cmd);
+[DllImport("user32")]public static extern bool PostMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+[DllImport("user32",CharSet=CharSet.Unicode)]public static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+[DllImport("user32",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")]public static extern IntPtr Write(IntPtr h,int m,IntPtr w,string l);
+[DllImport("user32",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")]public static extern IntPtr Read(IntPtr h,int m,IntPtr w,StringBuilder l);
+[StructLayout(LayoutKind.Sequential)]public struct RECT { public int x,y,r,b; }
+public static string Text(IntPtr h){var s=new StringBuilder(2048); Read(h,13,2048,s); return s.ToString();}
+public static IntPtr Find(int id,IntPtr except){IntPtr h=IntPtr.Zero;int p;while((h=FindWindowEx(IntPtr.Zero,h,"Rivet.Main.1",null))!=IntPtr.Zero){GetWindowThreadProcessId(h,out p);if(p==id&&h!=except)return h;}return IntPtr.Zero;}
+}
+"@
+function Get-RivetRect($h){$r=New-Object 'Probe+RECT'; [void][Probe]::GetWindowRect($h,[ref]$r); "$($r.x),$($r.y),$($r.r-$r.x),$($r.b-$r.y)"}
+function Start-RivetTest($params){
+$timer=[Diagnostics.Stopwatch]::StartNew()
+$p=Start-Process -FilePath "$base\rivet.exe" -ArgumentList "--portable `"$params`"" -PassThru -WindowStyle Hidden
+do{$h=[Probe]::Find($p.Id,0);if($h -eq 0){Start-Sleep -Milliseconds 5}}while(($h -eq 0) -and !$p.HasExited -and $timer.ElapsedMilliseconds -lt 5000)
+if (($h -eq 0)){throw "No window exit $($p.ExitCode) main $($p.MainWindowTitle)"}
+$first=$timer.Elapsed.TotalMilliseconds;[void][Probe]::ShowWindow($h,5)
+$bar=[Probe]::GetDlgItem($h,26)
+do{Start-Sleep -Milliseconds 5; $bar=[Probe]::GetDlgItem($h,26);$s=[Probe]::Text($bar)}while($s -notmatch 'Folder|inaccessible' -and $timer.ElapsedMilliseconds -lt 5000)
+"HWND $h first $first ms ready $($timer.Elapsed.TotalMilliseconds) ms; $s" | Write-Host
+$script:ready=$timer.Elapsed.TotalMilliseconds;$script:procR=$p;$script:h=$h;$script:bar=$bar
+}
+function Send-RivetCmd($h,$id){[void][Probe]::PostMessage($h,273,$id,0); Start-Sleep -Milliseconds 125}
+function Close-RivetTest{[void][Probe]::PostMessage($h,16,0,0);if(!$procR.WaitForExit(2500)){throw 'Close failed'}; "exit $($procR.ExitCode)"}
+
+
+
+
+function Assert-Result($ok,$why){if(!$ok){throw $why}}
+function Measure-Filter($text,$pattern) {
+ $q=[Probe]::GetDlgItem($h,22)
+ $list=[Probe]::GetDlgItem($h,24)
+ $sw=[Diagnostics.Stopwatch]::StartNew()
+ [void][Probe]::Write($q,12,0,$text)
+ $initial=-1;$max=0;$started=$false
+ do{
+  $t=$sw.Elapsed.TotalMilliseconds
+  $n=[int][Probe]::SendMessage($list,4100,0,0)
+  $s=[Probe]::Text($bar)
+  $max=[Math]::Max($max,($sw.Elapsed.TotalMilliseconds-$t))
+  if($n -eq 0 -or $s -match 'Reading'){$started=$true}
+  if($n -gt 0 -and $n -lt 20000 -and $initial -lt 0){$initial=$sw.Elapsed.TotalMilliseconds}
+  if($s -match $pattern -and $n -eq 200){break}
+  [Threading.Thread]::Sleep(1)
+ }while($sw.ElapsedMilliseconds -lt 5000)
+ Assert-Result ($n -eq 200 -and $s -match $pattern) "Unexpected $s"
+ "Filter $text first nonempty observation $initial ms; complete $($sw.Elapsed.TotalMilliseconds) ms; max poll $max ms; $s"
+}
+New-Item -ItemType Directory -Path $small,$large | Out-Null
+Copy-Item -LiteralPath $Exe -Destination "$base\rivet.exe"
+try{
+ foreach($i in 1..3){[IO.File]::WriteAllText("$small\$i.txt",'abc')}
+ for($i=0;$i -lt 20000;$i++){
+  $prefix=if($i%100 -eq 0){'needle'}else{'sample'}
+  [IO.File]::WriteAllText("$large\$prefix-$i.txt",'fixture')
+ }
+ Start-RivetTest $small
+ [void][Probe]::MoveWindow($h,120,90,936,612,$true)
+ Send-RivetCmd $h 44
+ Send-RivetCmd $h 45
+ Send-RivetCmd $h 17
+ Send-RivetCmd $h 40
+ $child=[Probe]::Find($procR.Id,$h)
+ Assert-Result ($child -ne 0) 'Secondary missing'
+ [void][Probe]::MoveWindow($child,200,210,780,500,$true)
+ [void][Probe]::PostMessage($child,16,0,0)
+ [void][Probe]::MoveWindow($h,350,300,820,540,$true)
+ Close-RivetTest
+ Start-RivetTest ''
+ Assert-Result ((Get-RivetRect $h) -eq '120,90,936,612') 'Geometry mismatch'
+ Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($h,23),4868,0,0) -eq 2) 'Tab count mismatch'
+ Send-RivetCmd $h 45
+ [void][Probe]::ShowWindow($h,3)
+ Close-RivetTest
+ Start-RivetTest ''
+ Assert-Result ([Probe]::IsZoomed($h)) 'Maximised state lost'
+ [void][Probe]::ShowWindow($h,9)
+ Close-RivetTest
+ foreach($i in 1..5){
+  Start-RivetTest $small
+  if($i -eq 5){
+   Start-Sleep -Milliseconds 500
+   $procR.Refresh()
+   "Private working set $([Probe]::PrivateWS($procR.Handle)) B; total $($procR.WorkingSet64) B; private commit $($procR.PrivateMemorySize64) B"
+   $cpu=$procR.TotalProcessorTime
+   Start-Sleep -Seconds 5
+   $procR.Refresh()
+   "Idle CPU over 5 seconds: $(($procR.TotalProcessorTime-$cpu).TotalMilliseconds) ms"
+  }
+  Close-RivetTest
+ }
+ Start-RivetTest $large
+ Assert-Result ([Probe]::Text($bar) -match '20000 shown') 'Enumeration count'
+ "Large private working set $([Probe]::PrivateWS($procR.Handle)) B"
+ Measure-Filter 'needle' '^200 shown.*Folder'
+ [void][Probe]::Write([Probe]::GetDlgItem($h,22),12,0,'')
+ Start-Sleep -Milliseconds 400
+ Send-RivetCmd $h 15
+ Measure-Filter 'needle*.txt' '^200 shown.*checked'
+ Close-RivetTest
+}finally{
+ if($procR -and !$procR.HasExited){[void][Probe]::PostMessage($h,16,0,0);[void]$procR.WaitForExit(2000)}
+ if((Split-Path $base -Parent) -eq ([IO.Path]::GetTempPath().TrimEnd('\')) -and (Split-Path $base -Leaf) -match '^Rivet-QA-[0-9a-f-]{36}$'){
+  Remove-Item -LiteralPath $base -Recurse -Force
+ }
+}

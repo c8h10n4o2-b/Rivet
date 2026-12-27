@@ -40,7 +40,22 @@ pub fn paths(h: HANDLE) -> Vec<PathBuf> {
             .collect()
     }
 }
+#[cfg(test)]
+thread_local! {pub static FIXTURE:std::cell::RefCell<Option<(Vec<u8>,bool)>>=const{std::cell::RefCell::new(None)};}
 pub fn get(h: HWND) -> io::Result<(Vec<PathBuf>, bool, u32)> {
+    #[cfg(test)]
+    if let Some((b, cut)) = FIXTURE.with_borrow(|x| x.clone()) {
+        unsafe {
+            let m = GlobalAlloc(GMEM_MOVEABLE, b.len());
+            let p = GlobalLock(m);
+            copy_nonoverlapping(b.as_ptr(), p.cast(), b.len());
+            GlobalUnlock(m);
+            let files = paths(m);
+            GlobalFree(m);
+            return Ok((files, cut, 0));
+        }
+    }
+
     let _guard = open(h)?;
     unsafe {
         let data = GetClipboardData(15);
@@ -115,6 +130,11 @@ pub fn set(h: HWND, files: &[PathBuf], cut: bool, text: bool) -> io::Result<()> 
         return Ok(());
     }
     let b = encode(files, text);
+    #[cfg(test)]
+    if FIXTURE.with_borrow(|x| x.is_some()) {
+        FIXTURE.set(Some((b, cut)));
+        return Ok(());
+    }
     let _guard = open(h)?;
     if unsafe { EmptyClipboard() } == 0 {
         return Err(io::Error::last_os_error());
@@ -144,5 +164,61 @@ mod tests {
             assert_eq!(paths(m), files);
             GlobalFree(m);
         }
+    }
+}
+
+// Run only in a dedicated test process. Never empty the desktop clipboard.
+#[cfg(test)]
+#[test]
+#[ignore = "requires a private, non-interactive Windows station and a dedicated test process"]
+fn isolated_clipboard() {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{System::StationsAndDesktops::*, UI::WindowsAndMessaging::*};
+    unsafe {
+        let original = GetProcessWindowStation();
+        let name = wide(format!(
+            "RivetTest-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let station = CreateWindowStationW(name.as_ptr(), 1, 0x37f, null());
+        assert!(
+            !station.is_null() && station != original,
+            "{}",
+            io::Error::last_os_error()
+        );
+        assert_ne!(SetProcessWindowStation(station), 0);
+        let desk = CreateDesktopW(wide("Fixture").as_ptr(), null(), null(), 0, 0x1ff, null());
+        assert!(!desk.is_null(), "{}", io::Error::last_os_error());
+        assert_ne!(SetThreadDesktop(desk), 0);
+        assert_eq!(GetProcessWindowStation(), station);
+        assert_eq!(CountClipboardFormats(), 0);
+        let h = CreateWindowExW(
+            0,
+            wide("STATIC").as_ptr(),
+            null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        assert!(!h.is_null());
+        let files = vec![PathBuf::from(r"C:\test\夜.txt")];
+        for cut in [false, true] {
+            set(h, &files, cut, false).unwrap();
+            let (paths, mv, seq) = get(h).unwrap();
+            assert_eq!(paths, files);
+            assert_eq!(mv, cut);
+            clear_cut(h, seq);
+        }
+        DestroyWindow(h);
     }
 }

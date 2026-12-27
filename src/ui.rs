@@ -227,6 +227,35 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
         WM_SETTINGCHANGE => push(h, Event::ChangeTheme),
         WM_GETMINMAXINFO => (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 640, y: 360 },
         WM_TIMER => push(h, Event::Tick),
+        WM_DRAWITEM => {
+            let d = &*(l as *const DRAWITEMSTRUCT);
+            let dc = d.hDC;
+            let active = d.itemState & ODS_SELECTED != 0;
+            let disabled = d.itemState & ODS_DISABLED != 0;
+            let r = d.rcItem;
+            let fg = if disabled {
+                0x888888
+            } else if d.CtlID == FAV as u32 || active {
+                if v.dark { 0x79c9ed } else { 0x176591 }
+            } else if v.dark {
+                0xf4f4f4
+            } else {
+                0x262321
+            };
+            FillRect(dc, &r, if active { v.field } else { v.bg });
+            SetTextColor(dc, fg);
+            SetBkMode(dc, TRANSPARENT as _);
+            let mut text = wide(read(d.hwndItem));
+            let mut rc = r;
+            DrawTextW(
+                dc,
+                text.as_mut_ptr(),
+                -1,
+                &mut rc,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            return 1;
+        }
         WM_ERASEBKGND => {
             FillRect(w as _, &rect(h), v.bg);
             return 1;
@@ -487,7 +516,7 @@ impl App {
             (APPLY, "Apply"),
             (CANCEL, "Cancel"),
         ] {
-            a.control(id, w!("BUTTON"), name, BS_FLAT as _);
+            a.control(id, w!("BUTTON"), name, BS_OWNERDRAW as _);
         }
         for id in [ADDR, QUERY] {
             a.control(id, w!("EDIT"), "", WS_BORDER | ES_AUTOHSCROLL as u32);
@@ -514,6 +543,13 @@ impl App {
         );
         a.control(STATUS, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
         a.control(PREVIEW, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
+        SetWindowSubclass(a.c[TABS], Some(strip), 1, hwnd as _);
+        SetWindowSubclass(
+            send(a.c[LIST], LVM_GETHEADER, 0, 0) as _,
+            Some(strip),
+            2,
+            hwnd as _,
+        );
         a.set_font();
         a.colors();
         let l = a.c[LIST];
@@ -928,6 +964,15 @@ impl App {
         self.scanning = false;
         self.start = Instant::now();
         self.info = "Reading…".into();
+        unsafe {
+            let header = send(self.c[LIST], LVM_GETHEADER, 0, 0) as H;
+            SetPropW(
+                header,
+                w!("Rivet.Sort"),
+                (1 + self.layout.sort + if self.layout.desc { 10 } else { 0 }) as _,
+            );
+            redraw(header);
+        }
         select(self.c[LIST], -1, 0);
         self.view.rows.clear();
         self.count(true);
@@ -1947,3 +1992,236 @@ pub fn run() {
     }
 }
 
+// Preserve native tab/header hit testing, resizing, reordering and accessibility.
+// Paint just the visible rectangles so the tab strip also follows the app palette.
+unsafe extern "system" fn strip(
+    h: H,
+    m: u32,
+    w: usize,
+    l: isize,
+    id: usize,
+    owner: usize,
+) -> isize {
+    let view = GetWindowLongPtrW(owner as _, GWLP_USERDATA) as *const View;
+    if view.is_null() || !matches!(m, WM_PAINT | WM_PRINTCLIENT | WM_ERASEBKGND) {
+        return DefSubclassProc(h, m, w, l);
+    }
+    if m == WM_ERASEBKGND {
+        return 1;
+    }
+    let v = &*view;
+    let tabs = id == 1;
+    let mut ps = PAINTSTRUCT::default();
+    let dc = if m == WM_PAINT {
+        BeginPaint(h, &mut ps)
+    } else {
+        w as _
+    };
+    if dc.is_null() {
+        return 0;
+    }
+    let old = SaveDC(dc);
+    let font = send(h, WM_GETFONT, 0, 0);
+    if font != 0 {
+        SelectObject(dc, font as _);
+    }
+    SetBkMode(dc, TRANSPARENT as _);
+    let bounds = rect(h);
+    FillRect(dc, &bounds, v.bg);
+    let count = send(
+        h,
+        if tabs {
+            TCM_GETITEMCOUNT
+        } else {
+            HDM_GETITEMCOUNT
+        },
+        0,
+        0,
+    )
+    .max(0) as usize;
+    let selected = if tabs {
+        send(h, TCM_GETCURSEL, 0, 0) as usize
+    } else {
+        usize::MAX
+    };
+    let sort = GetPropW(h, w!("Rivet.Sort")) as usize;
+    let scale = |n: i32| (n * GetDpiForWindow(h) as i32 + 48) / 96;
+    for i in 0..count {
+        let mut r = RECT::default();
+        send(
+            h,
+            if tabs {
+                TCM_GETITEMRECT
+            } else {
+                HDM_GETITEMRECT
+            },
+            i,
+            &mut r as *mut _ as _,
+        );
+        if r.right <= r.left || r.left >= bounds.right || r.right <= 0 {
+            continue;
+        }
+        r.top = 0;
+        r.bottom = bounds.bottom;
+        let mut s = if tabs {
+            let mut buf = [0; 256];
+            let mut item = TCITEMW {
+                mask: TCIF_TEXT,
+                pszText: buf.as_mut_ptr(),
+                cchTextMax: 256,
+                ..Default::default()
+            };
+            send(h, TCM_GETITEMW, i, &mut item as *mut _ as _);
+            wide(os(&buf))
+        } else {
+            let arrow = if sort % 10 == i + 1 {
+                if sort > 10 { "  ↓" } else { "  ↑" }
+            } else {
+                ""
+            };
+            wide(format!("{}{arrow}", TITLES.get(i).unwrap_or(&"")))
+        };
+        if i == selected {
+            FillRect(dc, &r, v.field);
+            let line = RECT {
+                top: r.bottom - scale(2),
+                ..r
+            };
+            let accent = CreateSolidBrush(if v.dark { 0x71bfe4 } else { 0x2878a5 });
+            FillRect(dc, &line, accent);
+            DeleteObject(accent);
+        } else {
+            let line = RECT {
+                left: r.right - 1,
+                top: scale(4),
+                bottom: r.bottom - scale(4),
+                ..r
+            };
+            let edge = CreateSolidBrush(if v.dark { 0x454240 } else { 0xe0dfdb });
+            FillRect(dc, &line, edge);
+            DeleteObject(edge);
+        }
+        SetTextColor(dc, if v.dark { 0xf1f0ec } else { 0x35302b });
+        r.left += scale(6);
+        r.right -= scale(5);
+        if r.right > r.left {
+            DrawTextW(
+                dc,
+                s.as_mut_ptr(),
+                -1,
+                &mut r,
+                DT_VCENTER
+                    | DT_SINGLELINE
+                    | DT_END_ELLIPSIS
+                    | if tabs {
+                        DT_CENTER
+                    } else if i == 1 {
+                        DT_RIGHT
+                    } else {
+                        DT_LEFT
+                    },
+            );
+        }
+    }
+    RestoreDC(dc, old);
+    if m == WM_PAINT {
+        EndPaint(h, &ps);
+    }
+    0
+}
+
+#[cfg(test)]
+#[test]
+fn tabs_and_transfers() {
+    fn settle(a: &mut App) {
+        let now = Instant::now();
+        loop {
+            while let Some((_, e)) = QUEUE.with_borrow_mut(|q| q.pop_front()) {
+                a.event(e)
+            }
+            a.tick();
+            if a.job.is_none() && a.op.is_none() && a.delay.is_none() {
+                break;
+            }
+            assert!(now.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(10))
+        }
+    }
+    fn chord(a: &mut App, k: u16, shift: bool) {
+        let mut state = [0u8; 256];
+        state[VK_CONTROL as usize] = 128;
+        if shift {
+            state[VK_SHIFT as usize] = 128
+        }
+        unsafe { assert_ne!(SetKeyboardState(state.as_ptr()), 0) }
+        assert!(a.keys(&MSG {
+            hwnd: a.c[LIST],
+            message: WM_KEYDOWN,
+            wParam: k as _,
+            ..Default::default()
+        }));
+        unsafe {
+            SetKeyboardState([0u8; 256].as_ptr());
+        }
+        settle(a)
+    }
+    clipboard::FIXTURE.set(Some((vec![], false)));
+    let base = std::env::temp_dir().join(format!("rivet-tabs-{}", std::process::id()));
+    let src = base.join("A");
+    let dest = base.join("B");
+    let other = base.join("C");
+    std::fs::create_dir(&base).unwrap();
+    for p in [&src, &dest, &other] {
+        std::fs::create_dir(p).unwrap()
+    }
+    std::fs::write(src.join("sample.txt"), b"rivet").unwrap();
+    unsafe {
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _,
+            dwICC: ICC_WIN95_CLASSES,
+        });
+        assert_ne!(
+            RegisterClassW(&WNDCLASSW {
+                lpszClassName: CLASS,
+                lpfnWndProc: Some(proc),
+                hInstance: GetModuleHandleW(null()),
+                ..Default::default()
+            }),
+            0
+        );
+        let mut a = App::create(
+            Config {
+                tabs: vec![Tab::new(src.clone())],
+                ..Default::default()
+            },
+            None,
+            false,
+        );
+        ShowWindow(a.h, SW_HIDE);
+        settle(&mut a);
+        chord(&mut a, VK_T, false);
+        a.go(dest.clone());
+        settle(&mut a);
+        chord(&mut a, VK_TAB, true);
+        assert_eq!(a.tab().path, src);
+        select(a.c[LIST], 0, LVIS_SELECTED);
+        chord(&mut a, VK_C, false);
+        chord(&mut a, VK_TAB, false);
+        chord(&mut a, VK_V, false);
+        assert_eq!(std::fs::read(dest.join("sample.txt")).unwrap(), b"rivet");
+        select(a.c[LIST], 0, LVIS_SELECTED);
+        chord(&mut a, VK_X, false);
+        chord(&mut a, VK_T, false);
+        a.go(other.clone());
+        settle(&mut a);
+        chord(&mut a, VK_V, false);
+        assert!(!dest.join("sample.txt").exists());
+        assert_eq!(std::fs::read(other.join("sample.txt")).unwrap(), b"rivet");
+        assert!(src.join("sample.txt").exists());
+        chord(&mut a, VK_W, false);
+        assert_eq!(a.tab().path, dest);
+        chord(&mut a, VK_T, true);
+        assert_eq!(a.tab().path, other);
+    }
+    std::fs::remove_dir_all(base).unwrap()
+}

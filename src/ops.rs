@@ -291,3 +291,37 @@ mod tests {
         std::fs::remove_dir_all(ext(&root)).unwrap();
     }
 }
+#[cfg(test)]
+#[test]
+fn shell_transfer() {
+    let base = std::env::temp_dir().join(format!("rivet-shell-{}", std::process::id()));
+    let dest = base.join("in");
+    let other = base.join("out");
+    std::fs::create_dir(&base).unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let p = base.join("test.txt");
+    std::fs::write(&p, "sample").unwrap();
+    run(
+        0,
+        vec![p.clone()],
+        Action::Copy(dest.clone()),
+        Stop::default(),
+        |_| {},
+    )
+    .unwrap();
+    let q = dest.join("test.txt");
+    assert_eq!(std::fs::read(&q).unwrap(), b"sample");
+    run(
+        0,
+        vec![q.clone()],
+        Action::Move(other.clone()),
+        Stop::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(!q.exists());
+    assert!(p.exists());
+    assert_eq!(std::fs::read(other.join("test.txt")).unwrap(), b"sample");
+    std::fs::remove_dir_all(base).unwrap();
+}
