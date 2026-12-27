@@ -18,10 +18,16 @@ const LIMIT: usize = 256;
 struct Icon {
     key: String,
     handle: usize,
+    large: usize,
     system: i32,
 }
 impl Drop for Icon {
     fn drop(&mut self) {
+        if self.large != 0 {
+            unsafe {
+                DestroyIcon(self.large as _);
+            }
+        }
         if self.handle != 0 {
             unsafe {
                 DestroyIcon(self.handle as _);
@@ -39,7 +45,7 @@ fn resolve(key: String) -> Icon {
     let mut fi = SHFILEINFOW::default();
     unsafe {
         SHGetFileInfoW(
-            wide(name).as_ptr(),
+            wide(&name).as_ptr(),
             if directory {
                 FILE_ATTRIBUTE_DIRECTORY
             } else {
@@ -50,7 +56,21 @@ fn resolve(key: String) -> Icon {
             SHGFI_ICON | SHGFI_SMALLICON | SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES,
         );
     }
+    // Reuse the association index from the synthetic-name lookup. Only the
+    // shared folder slot needs a jumbo bitmap. Bound all other slots at 48px.
+    let large = unsafe {
+        use windows::Win32::UI::{Controls::IImageList, Shell::SHGetImageList};
+        let size = if directory {
+            SHIL_JUMBO
+        } else {
+            SHIL_EXTRALARGE
+        };
+        SHGetImageList::<IImageList>(size as i32)
+            .and_then(|list| list.GetIcon(fi.iIcon, ILD_TRANSPARENT))
+            .map_or(0, |icon| icon.0 as usize)
+    };
     Icon {
+        large,
         key,
         handle: fi.hIcon as _,
         system: fi.iIcon,
@@ -58,6 +78,7 @@ fn resolve(key: String) -> Icon {
 }
 struct Entries {
     slots: HashMap<String, i32>,
+    large: HashMap<i32, Icon>,
     next: i32,
     base: Option<i32>,
 }
@@ -89,6 +110,7 @@ impl Default for Types {
             rx,
             data: RefCell::new(Entries {
                 slots: HashMap::new(),
+                large: HashMap::new(),
                 next: 2,
                 base: None,
             }),
@@ -131,6 +153,7 @@ impl Types {
                     let n = d.next;
                     d.next = if n >= LIMIT as i32 + 1 { 2 } else { n + 1 };
                     d.slots.retain(|_, v| v.abs() != n);
+                    d.large.remove(&n);
                     let fallback = icon.handle == 0 || Some(icon.system) == d.base;
                     d.slots
                         .insert(icon.key.clone(), if fallback { -n } else { n });
@@ -144,6 +167,7 @@ impl Types {
                 if icon.handle != 0 {
                     ImageList_ReplaceIcon(images, slot, icon.handle as _);
                 }
+                self.data.borrow_mut().large.insert(slot, icon);
                 changed = true;
             }
             changed
@@ -160,6 +184,33 @@ impl Types {
                     ImageList_Destroy(prev);
                 }
             }
+        }
+    }
+    pub unsafe fn draw_large(&self, dc: HDC, row: &Row, r: RECT) {
+        let slot = self.lookup(row);
+        let d = self.data.borrow();
+        if let Some(icon) = d.large.get(&slot) {
+            let handle = if icon.large != 0 {
+                icon.large
+            } else {
+                icon.handle
+            };
+            if handle != 0 {
+                DrawIconEx(
+                    dc,
+                    r.left,
+                    r.top,
+                    handle as _,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    0,
+                    std::ptr::null_mut(),
+                    DI_NORMAL,
+                );
+            }
+        }
+        if self.fallback(row) {
+            badge(dc, r, &row.kind);
         }
     }
     pub fn fallback(&self, row: &Row) -> bool {
@@ -274,6 +325,7 @@ pub unsafe fn draw(
     rows: &[std::sync::Arc<Row>],
     dark: bool,
     d: &NMCUSTOMDRAW,
+    details: bool,
 ) -> isize {
     match d.dwDrawStage {
         CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW as _,
@@ -282,7 +334,7 @@ pub unsafe fn draw(
             let list = d.hdr.hwndFrom;
             let i = d.dwItemSpec;
             if let Some(row) = rows.get(i) {
-                if !row.cloud.is_empty() {
+                if details && !row.cloud.is_empty() {
                     let mut r = RECT {
                         top: 4,
                         ..Default::default()

@@ -197,6 +197,7 @@ impl App {
             (FAV, "Favourites"),
             (ADD, "New tab (Ctrl+T)"),
             (CLOSE, "Close tab (Ctrl+W)"),
+            (VIEW, "View • layouts and panes (Alt+V)"),
             (MENU, "Menu and User Preferences"),
             (MODE, "Switch between Folder and Subtree (Ctrl+E)"),
             (ADD_QUICK, "Pin or unpin this folder on Quick Launch"),
@@ -300,7 +301,9 @@ impl App {
         let row = (p.size + 10).max(self.line + 8).max(28);
         let step = (p.size + 14).max(32);
         let y = row + 8;
-        place(TABS, 6, 4, w - 3 * step - 13, row);
+        let view = (self.line * 4).max(76);
+        place(TABS, 6, 4, w - 3 * step - view - 13, row);
+        place(VIEW, w - 3 * step - view - 6, 3, view, row);
         for (i, id) in [ADD, CLOSE, MENU].into_iter().enumerate() {
             place(id, w - (3 - i as i32) * step - 4, 3, step - 2, row);
         }
@@ -348,6 +351,7 @@ impl App {
             w - tree - divider::WIDTH - pane,
             bottom - top,
         );
+        self.grid_size();
         show(self.c[PREVIEW], pane > 0);
         place(
             PREVIEW,

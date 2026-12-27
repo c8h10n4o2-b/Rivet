@@ -107,6 +107,18 @@ impl Tab {
         }
     }
 }
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, Default)]
+pub enum FileView {
+    ExtraLarge,
+    Large,
+    Medium,
+    Small,
+    List,
+    #[default]
+    Details,
+    Tiles,
+    Content,
+}
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Layout {
@@ -120,6 +132,9 @@ pub struct Layout {
     pub columns: [i32; 6],
     pub order: [i32; 6],
     pub preview: bool,
+    pub show_content: bool,
+    pub pane_width: i32,
+    pub view: FileView,
     pub sort: usize,
     pub desc: bool,
 }
@@ -136,6 +151,9 @@ impl Default for Layout {
             columns: [305, 105, 110, 165, 44, 300],
             order: [0, 1, 2, 3, 4, 5],
             preview: false,
+            show_content: false,
+            pane_width: 320,
+            view: FileView::Details,
             sort: 0,
             desc: false,
         }
@@ -223,6 +241,7 @@ impl Config {
         }
         s.version = s.version.max(3);
         l.tree = l.tree.clamp(100, 16000);
+        l.pane_width = l.pane_width.clamp(160, 16000);
         l.sort = l.sort.min(5);
         l.columns = l.columns.map(|v| v.clamp(0, 4000));
         l.columns[0] = l.columns[0].max(90);

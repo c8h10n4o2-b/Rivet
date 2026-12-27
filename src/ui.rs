@@ -5,6 +5,7 @@ mod divider;
 mod preferences;
 mod toolbar;
 mod tree;
+mod views;
 use crate::{
     clipboard,
     model::*,
@@ -24,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use toolbar::*;
+use views::*;
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -195,6 +197,8 @@ fn system_dark() -> bool {
 #[derive(Default)]
 struct View {
     rows: Rows,
+    mode: FileView,
+    grid: std::cell::Cell<(i32, i32)>,
     icons: crate::icons::Types,
     symbols: HFONT,
     shortcuts: Vec<Shortcut>,
@@ -316,12 +320,7 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
             let n = &*(l as *const NMHDR);
             match (n.idFrom, n.code) {
                 (LIST, NM_CUSTOMDRAW) => {
-                    return crate::icons::draw(
-                        &v.icons,
-                        &v.rows,
-                        v.dark,
-                        &*(l as *const NMCUSTOMDRAW),
-                    );
+                    return views::draw(v, &*(l as *const NMCUSTOMDRAW));
                 }
                 (LIST, LVN_GETINFOTIPW) => {
                     let tip = &mut *(l as *mut NMLVGETINFOTIPW);
@@ -351,7 +350,7 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                             *item.pszText.add(count - 1) = 0
                         }
                         if item.mask & LVIF_IMAGE != 0 && item.iSubItem == 0 {
-                            item.iImage = v.icons.lookup(r);
+                            item.iImage = if v.mode.grid() { 0 } else { v.icons.lookup(r) };
                         }
                     }
                 }
@@ -460,7 +459,8 @@ enum Reply {
 }
 struct App {
     h: H,
-    c: [H; 33],
+    c: [H; 34],
+    wheel: i32,
     window_icons: [HICON; 2],
     quick: Vec<H>,
     tooltip: H,
@@ -562,7 +562,8 @@ impl App {
         let (tx, rx) = channel();
         let mut a = App {
             h: hwnd,
-            c: [null_mut(); 33],
+            c: [null_mut(); 34],
+            wheel: 0,
             window_icons: [null_mut(); 2],
             quick: vec![],
             tooltip: null_mut(),
@@ -609,6 +610,7 @@ impl App {
             (REFRESH, "↻"),
             (FAV, "★"),
             (MODE, "Folder ▾"),
+            (VIEW, "View  ▾"),
             (MENU, "☰"),
             (ADD, "＋"),
             (CLOSE, "×"),
@@ -640,7 +642,7 @@ impl App {
             LIST,
             WC_LISTVIEWW,
             "",
-            LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
+            LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE,
         );
         a.control(DIVIDER, w!("STATIC"), "", 0x100 /* SS_NOTIFY */);
         SetWindowSubclass(a.c[DIVIDER], Some(divider::procedure), 3, hwnd as _);
@@ -689,6 +691,7 @@ impl App {
         a.timer(20);
         let icon_size = a.px(16);
         a.view.icons.attach(l, icon_size);
+        a.change_view(a.layout.view);
         ShowWindow(hwnd, if a.layout.max { SW_MAXIMIZE } else { SW_SHOW });
         focus(l);
         a
@@ -797,7 +800,7 @@ impl App {
                 ];
             }
             for i in 0..6 {
-                l.column_px[i] = send(self.c[LIST], LVM_GETCOLUMNWIDTH, i, 0) as _;
+                l.column_px[i] = self.column_width(i);
                 l.columns[i] = self.dip(l.column_px[i])
             }
             send(
@@ -1404,7 +1407,16 @@ impl App {
                     add(REOPEN, "Reopen closed tab\tCtrl+Shift+T", false);
                     add(0, "", false);
                     add(MKDIR, "New folder\tCtrl+Shift+N", false);
-                    add(PANE, "Details preview\tAlt+P", self.layout.preview);
+                    add(
+                        DETAILS_PANE,
+                        "Details pane\tAlt+Shift+P",
+                        self.layout.preview && !self.layout.show_content,
+                    );
+                    add(
+                        PANE,
+                        "Preview pane\tAlt+P",
+                        self.layout.preview && self.layout.show_content,
+                    );
                     add(
                         THEME,
                         [
@@ -1416,11 +1428,7 @@ impl App {
                     );
                     add(0, "", false);
                     for i in 1..6 {
-                        add(
-                            COL + i,
-                            TITLES[i],
-                            send(self.c[LIST], LVM_GETCOLUMNWIDTH, i, 0) > 0,
-                        )
+                        add(COL + i, TITLES[i], self.column_width(i) > 0)
                     }
                     if self.file.is_some() {
                         add(0, "", false);
@@ -1587,8 +1595,16 @@ impl App {
                 self.palette();
                 self.colors()
             }
-            PANE => {
-                self.layout.preview = !self.layout.preview;
+            VIEW => self.view_menu(),
+            _ if (FIRST_VIEW..FIRST_VIEW + MODES.len()).contains(&id) => {
+                self.wheel = 0;
+                self.change_view(MODES[id - FIRST_VIEW].0);
+                focus(self.c[LIST]);
+            }
+            PANE | DETAILS_PANE => {
+                let content = id == PANE;
+                self.layout.preview = !self.layout.preview || self.layout.show_content != content;
+                self.layout.show_content = content;
                 self.arrange();
                 self.status()
             }
@@ -1659,7 +1675,7 @@ impl App {
             HELP => {
                 message(
                     h,
-                    "Ctrl+,   User Preferences     •     Right-click shortcuts for icon and colour\nCtrl+L   Address       Ctrl+F   Search       Ctrl+E   Folder / Subtree\nCtrl+T   New tab       Ctrl+Shift+T   Reopen       Ctrl+N   Window\nRight-click a tab to pin or duplicate. Drag tabs to reorder.\nDrag files to a tab or Rivet list to copy. Hold Shift to move.\nCtrl+Shift+C   Copy path       Ctrl+Shift+N   New folder\nF2   Rename selection       Alt+P   File details       F5   Refresh\n\nSearch by partial name or wildcard. Combine with\next:jpg   size>1mb   size<5gb   after:2025-01-01   before:2026-01-01\nSubtree checks disk as well as indexed hints. Links are skipped.\ncontent:word   Windows index only, including subfolders.\nEsc stops a scan or clears a filter. Use Windows’ Cancel for Shell operations.",
+                    "Ctrl+,   User Preferences     •     Right-click shortcuts for icon and colour\nCtrl+L   Address       Ctrl+F   Search       Ctrl+E   Folder / Subtree\nCtrl+T   New tab       Ctrl+Shift+T   Reopen       Ctrl+N   Window\nRight-click a tab to pin or duplicate. Drag tabs to reorder.\nDrag files to a tab or Rivet list to copy. Hold Shift to move.\nCtrl+Shift+C   Copy path       Ctrl+Shift+N   New folder\nF2   Rename selection       Alt+P   Preview pane       Alt+Shift+P   Details pane\nAlt+V   View menu       Ctrl+wheel   Change file layout       F5   Refresh\n\nSearch by partial name or wildcard. Combine with\next:jpg   size>1mb   size<5gb   after:2025-01-01   before:2026-01-01\nSubtree checks disk as well as indexed hints. Links are skipped.\ncontent:word   Windows index only, including subfolders.\nEsc stops a scan or clears a filter. Use Windows’ Cancel for Shell operations.",
                     MB_ICONINFORMATION,
                 );
             }
@@ -1670,12 +1686,16 @@ impl App {
             }
             _ if (COL + 1..COL + 6).contains(&id) => {
                 let n = id - COL;
-                let width = if send(self.c[LIST], LVM_GETCOLUMNWIDTH, n, 0) > 0 {
+                let width = if self.column_width(n) > 0 {
                     0
                 } else {
                     self.px(Layout::default().columns[n])
                 };
-                send(self.c[LIST], LVM_SETCOLUMNWIDTH, n, width as _);
+                self.layout.column_px[n] = width;
+                self.layout.columns[n] = self.dip(width);
+                if self.view.mode == FileView::Details {
+                    send(self.c[LIST], LVM_SETCOLUMNWIDTH, n, width as _);
+                }
             }
             _ if id >= BOOKMARK => {
                 if let Some(t) = self.cfg.favourites.get(id - BOOKMARK) {
@@ -1748,7 +1768,9 @@ impl App {
                 focus(self.c[order[(i + if shift { 3 } else { 1 }) % 4]]);
                 return true;
             }
+            VK_P if alt && shift => DETAILS_PANE,
             VK_P if alt => PANE,
+            VK_V if alt => VIEW,
             VK_BROWSER_BACK => BACK,
             VK_BROWSER_FORWARD => NEXT,
             VK_LEFT if alt => BACK,
@@ -1798,7 +1820,10 @@ impl App {
                     self.tree_images();
                     self.set_font();
                     for (i, v) in l.columns.iter().enumerate() {
-                        send(self.c[LIST], LVM_SETCOLUMNWIDTH, i, self.px(*v) as _);
+                        self.layout.column_px[i] = self.px(*v);
+                        if self.view.mode == FileView::Details {
+                            send(self.c[LIST], LVM_SETCOLUMNWIDTH, i, self.px(*v) as _);
+                        }
                     }
                     SetWindowPos(
                         self.h,
@@ -2064,6 +2089,17 @@ pub fn run() {
             let mut handled = false;
             if let Some(a) = apps.iter_mut().find(|a| a.h == host) {
                 handled = navigation(host, msg.message, msg.wParam, msg.lParam);
+                if msg.message == WM_MOUSEWHEEL && msg.wParam & 8 != 0 {
+                    let mut bounds = RECT::default();
+                    GetWindowRect(a.c[LIST], &mut bounds);
+                    let (x, y) = point(msg.lParam);
+                    if PtInRect(&bounds, POINT { x, y }) != 0
+                        || (msg.hwnd == a.c[LIST] && msg.lParam == 0)
+                    {
+                        a.zoom((msg.wParam >> 16) as i16 as i32);
+                        handled = true;
+                    }
+                }
                 if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
                     handled = a.keys(&msg)
                 }
@@ -2415,6 +2451,24 @@ fn tabs_and_transfers() {
             }
         }
         settle(&mut a);
+        let list = a.c[LIST];
+        let original = a.capture();
+        select(list, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        a.zoom(60);
+        assert_eq!(a.layout.view, FileView::Details);
+        a.zoom(60);
+        assert_eq!(a.layout.view, FileView::List);
+        a.zoom(-120);
+        assert_eq!(a.layout.view, FileView::Details);
+        for (i, (mode, _)) in MODES.iter().enumerate() {
+            a.command(FIRST_VIEW + i);
+            assert_eq!(a.view.mode, *mode);
+            assert_eq!(selected(list), [0]);
+            assert_eq!(a.capture().column_px, original.column_px);
+            assert_eq!(a.capture().order, original.order);
+        }
+        a.change_view(FileView::Details);
+        select(list, -1, 0);
         chord(&mut a, VK_T, false);
         a.go(dest.clone());
         settle(&mut a);
