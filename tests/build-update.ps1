@@ -11,9 +11,43 @@ Copy-Item -Path "$root\src\*.rs" -Destination $src
 foreach($folder in 'ui','office','ops','search','preview','media'){
     if(Test-Path -LiteralPath "$root\src\$folder"){Copy-Item -LiteralPath "$root\src\$folder" -Recurse -Force -Destination $src}
 }
-Copy-Item -LiteralPath "$root\scripts\sign-release.ps1" -Destination "$qa\scripts"
+Copy-Item -Path "$root\scripts\*.ps1" -Destination "$qa\scripts"
 if(!(Test-Path "$src\release-public.bin")){& "$qa\scripts\sign-release.ps1" -Initialize}
 if((Get-FileHash "$src\release-public.bin").Hash -eq (Get-FileHash "$root\src\release-public.bin").Hash){throw 'Test requires a separate key'}
+# Bootstrap an independent trust root and rotate the signer only in the fixture.
+if(!(Test-Path "$src\root-public.bin")){
+    & "$qa\scripts\Rivet-Recovery.ps1" Prepare
+    & "$qa\scripts\Rivet-Trust.ps1" -Bootstrap
+}
+if((Get-FileHash "$src\root-public.bin").Hash -eq (Get-FileHash "$root\src\root-public.bin").Hash){throw 'Refusing production root'}
+$rot=Join-Path $qa 'rotated'
+New-Item -ItemType Directory -Force -Path "$rot\scripts","$rot\src" | Out-Null
+Copy-Item -Path "$qa\scripts\*.ps1" -Destination "$rot\scripts"
+Copy-Item -LiteralPath "$src\root-public.bin" -Destination "$rot\src"
+if(!(Test-Path "$rot\src\release-public.bin")){& "$rot\scripts\sign-release.ps1" -Initialize}
+& {
+    # Supply only disposable fixture passwords to the ordinary recovery prompts.
+    function Read-Host([string]$Prompt,[switch]$AsSecureString){
+        $role=if($Prompt -like '*root recovery*'){'root'}else{'release'}
+        $pw=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes("$qa\.rivet-signing\$role.pending.dpapi"),$null,'CurrentUser')
+        try {ConvertTo-SecureString ([Text.Encoding]::ASCII.GetString($pw)) -AsPlainText -Force}
+        finally {[Array]::Clear($pw)}
+    }
+    & "$qa\scripts\Rivet-Recovery.ps1" Test
+    $restore=Join-Path $qa ('restore-'+[guid]::NewGuid())
+    & "$qa\scripts\Rivet-Recovery.ps1" Restore -Destination $restore
+    $restored=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes("$restore\release.dpapi"),$null,'CurrentUser')
+    $testKey=[Security.Cryptography.ECDsaCng]::new(256)
+    try {
+        $n=0
+        $testKey.ImportPkcs8PrivateKey($restored,[ref]$n)
+        $identity=[Security.Cryptography.SHA256]::HashData($testKey.Key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+        if([Convert]::ToHexString($identity) -ne (Get-FileHash "$src\release-public.bin").Hash){throw 'Recovery identity mismatch'}
+    } finally {[Array]::Clear($restored);$testKey.Dispose()}
+    if(!(Test-Path "$rot\trust\Rivet-trust.json")){
+        & "$qa\scripts\Rivet-Trust.ps1" -Output "$rot\trust" -ReleasePublic "$rot\src\release-public.bin"
+    }
+}
 $source=[IO.File]::ReadAllText("$src\updates.rs")
 $mock=@"
     let Some(location)=std::env::var_os("RIVET_FIXTURE_FEED") else {return Err(NETWORK);};
@@ -21,7 +55,7 @@ $mock=@"
     if !asset {return std::fs::read(feed.join("release.json")).map_err(|_|NETWORK);}
     if !progress(1){return Err(NETWORK);}
     std::thread::sleep(Duration::from_millis(300));
-    let file=if path.ends_with(".sig"){"Rivet.exe.sig"}else{"Rivet.exe"};
+    let file=path.rsplit('/').next().unwrap();
     if limit>0 {return std::fs::read(feed.join(file)).map_err(|_|NETWORK);}
 "@
 $anchor='    let start = Instant::now();'
@@ -30,7 +64,8 @@ if(!$source.Contains($anchor)){throw 'Missing WinHTTP entry point'}
 $meta=Get-Content "$qa\Cargo.toml" -Raw
 $version=[version]([regex]::Match($meta,'(?m)^version = "([\d.]+)"').Groups[1].Value)
 $new="$($version.Major).$($version.Minor).$($version.Build+1)"
-@{tag_name="v$new";draft=$false;prerelease=$false;body='Isolated update test';assets=@(@{name='Rivet.exe';state='uploaded'},@{name='Rivet.exe.sig';state='uploaded'})}|ConvertTo-Json -Depth 4|Set-Content "$feed\release.json" -Encoding utf8NoBOM
+$assets=foreach($name in 'Rivet.exe','Rivet.exe.sig','Rivet-trust.json','Rivet-trust.sig','Rivet-manifest.json','Rivet-manifest.sig'){@{name=$name;state='uploaded'}}
+@{tag_name="v$new";draft=$false;prerelease=$false;body='Untrusted notes';assets=$assets}|ConvertTo-Json -Depth 4|Set-Content "$feed\release.json" -Encoding utf8NoBOM
 function Build-Fixture($out){
     cargo build --offline --manifest-path "$qa\Cargo.toml" --target-dir "$qa\build" --release --message-format short
     if($LASTEXITCODE){throw 'Fixture build failed'}
@@ -43,4 +78,8 @@ $main=[IO.File]::ReadAllText("$src\main.rs")
 $failure='if std::env::var_os("RIVET_FIXTURE_FEED").is_some_and(|p|std::path::PathBuf::from(p).join("fail").exists()){return;}'
 [IO.File]::WriteAllText("$src\main.rs",$main.Replace('fn main() {','fn main() {'+$failure))
 Build-Fixture $feed
-& "$qa\scripts\sign-release.ps1" -Exe "$feed\Rivet.exe"
+& {
+    $root=$rot
+    . "$rot\scripts\signing-common.ps1"
+    Write-RivetPackage $feed ('0'*40) 'Signed test release with rotated key'
+}

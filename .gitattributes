@@ -1,0 +1,3 @@
+/trust/*.json -text
+/trust/*.sig binary
+/src/*-public.bin binary

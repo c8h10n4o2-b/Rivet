@@ -2,7 +2,7 @@
 //! over inherited pipes only. Never accept a destination or command from a URL.
 use crate::{
     model::{self, Config, Layout, wide},
-    signature, updates,
+    trust, updates,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -116,6 +116,7 @@ struct Plan {
     pid: u32,
     tag: String,
     sig: Vec<u8>,
+    proof: trust::Proof,
     session: Session,
 }
 
@@ -283,6 +284,7 @@ impl Drop for Prepared {
 }
 pub fn prepare(
     tag: String,
+    proof: trust::Proof,
     mut session: Session,
     progress: &dyn Fn(usize) -> bool,
 ) -> Result<Prepared, &'static str> {
@@ -295,8 +297,8 @@ pub fn prepare(
     {
         return Err(MANUAL);
     }
-    let (image, sig) = updates::download(&tag, progress)?;
-    signature::verify(&tag, &image, &sig)?;
+    let (image, sig) = updates::download(&tag, &proof, progress)?;
+    proof.verify(&tag, &image, &sig, &trust::state_path()?)?;
     if !progress(usize::MAX) {
         return Err("Update cancelled.");
     }
@@ -331,6 +333,7 @@ pub fn prepare(
                 pid: std::process::id(),
                 tag,
                 sig,
+                proof,
                 session,
             },
         )
@@ -379,6 +382,7 @@ fn helper() -> io::Result<()> {
         pid,
         tag,
         sig,
+        proof,
         mut session,
     } = read_frame()?;
     let own = std::env::current_exe()?;
@@ -400,7 +404,10 @@ fn helper() -> io::Result<()> {
         return Err(invalid.into());
     }
     let (lock, image) = protected(&next)?;
-    signature::verify(&tag, &image, &sig).map_err(|_| invalid)?;
+    let state = trust::state_for(&exe, session.portable).map_err(|_| invalid)?;
+    proof
+        .verify(&tag, &image, &sig, &state)
+        .map_err(|_| invalid)?;
     session.helper = std::process::id();
     session.version = tag.trim_start_matches('v').to_owned();
     ready()?;

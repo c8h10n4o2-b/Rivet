@@ -1,5 +1,5 @@
 # Exercise only the copy of the binary and synthetic data created below.
-param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked")][string]$InstallTest)
+param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked","BadManifest")][string]$InstallTest)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
 $base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'

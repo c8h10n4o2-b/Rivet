@@ -8,7 +8,7 @@ use std::{
 use windows_sys::{Win32::Networking::WinHttp::*, core::w};
 
 pub const INSTALLED: &str = env!("CARGO_PKG_VERSION");
-const REPO: &str = "c8h10n4o2-b/Rivet";
+pub const REPO: &str = "c8h10n4o2-b/Rivet";
 const NETWORK: &str = "Couldn’t reach GitHub. Check your connection and try again later.";
 const INVALID: &str = "GitHub returned unexpected release information. Check the releases page.";
 pub type Outcome = Result<Option<Release>, &'static str>;
@@ -32,6 +32,7 @@ pub struct Release {
     pub tag: String,
     pub notes: String,
     pub signed: bool,
+    pub proof: Option<crate::trust::Proof>,
 }
 pub fn page(release: Option<&Release>) -> String {
     let base = format!("https://github.com/{REPO}/releases");
@@ -68,7 +69,9 @@ fn parse(bytes: &[u8], installed: &str) -> Outcome {
             .iter()
             .any(|a| a.state == "uploaded" && a.name == name)
     };
-    let signed = uploaded("Rivet.exe") && uploaded("Rivet.exe.sig");
+    let signed = uploaded("Rivet.exe")
+        && uploaded("Rivet.exe.sig")
+        && crate::trust::FILES.iter().all(|n| uploaded(n));
     let mut notes = String::new();
     for line in m.body.as_deref().unwrap_or("").lines() {
         if notes.len() + line.len() > 32_000 {
@@ -87,7 +90,12 @@ fn parse(bytes: &[u8], installed: &str) -> Outcome {
     if notes.trim().is_empty() {
         notes = "No release notes were provided.".into();
     }
-    Ok(Some(Release { tag, notes, signed }))
+    Ok(Some(Release {
+        tag,
+        notes,
+        signed,
+        proof: None,
+    }))
 }
 
 struct Handle(*mut c_void);
@@ -113,23 +121,61 @@ pub fn check() -> Outcome {
         512 * 1024,
         &|_| true,
     )?;
-    parse(&bytes, INSTALLED)
+    let Some(mut r) = parse(&bytes, INSTALLED)? else {
+        return Ok(None);
+    };
+    if !r.signed {
+        return Err(
+            "This release is missing signed update files. Rivet has kept your current version.",
+        );
+    }
+    let proof = proof(&r.tag)?;
+    let verified = proof.authenticate(&r.tag, &crate::trust::state_path()?)?;
+    r.notes = verified.notes.replace('\r', "").replace('\n', "\r\n");
+    r.proof = Some(proof);
+    Ok(Some(r))
+}
+
+fn proof(tag: &str) -> Result<crate::trust::Proof, &'static str> {
+    let fetch = |i: usize, limit| {
+        get(
+            &format!("/{REPO}/releases/download/{tag}/{}", crate::trust::FILES[i]),
+            true,
+            limit,
+            &|_| true,
+        )
+    };
+    Ok(crate::trust::Proof {
+        trust: fetch(0, 4096)?,
+        authority: fetch(1, 64)?,
+        manifest: fetch(2, 65536)?,
+        signature: fetch(3, 64)?,
+    })
 }
 
 pub const MAX_IMAGE: usize = 64 * 1024 * 1024;
 pub fn download(
     tag: &str,
+    reviewed: &crate::trust::Proof,
     progress: &dyn Fn(usize) -> bool,
 ) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
     if version(tag).ok_or(INVALID)? <= version(INSTALLED).ok_or(INVALID)? {
         return Err(INVALID);
+    }
+    let current = proof(tag)?;
+    let checked = current.authenticate(tag, &crate::trust::state_path()?)?;
+    if &current != reviewed {
+        return Err("Release metadata changed. Please reopen the update before installing.");
+    }
+    if !progress(0) {
+        return Err("Update cancelled.");
     }
     let base = format!("/{REPO}/releases/download/{tag}/Rivet.exe");
     let signature = get(&format!("{base}.sig"), true, 64, progress)?;
     if signature.len() != 64 || !progress(0) {
         return Err("Missing signature or cancelled update.");
     }
-    let image = get(&base, true, MAX_IMAGE, progress)?;
+    let image = get(&base, true, checked.size, progress)?;
     Ok((image, signature))
 }
 
@@ -261,6 +307,13 @@ pub fn sample() -> Outcome {
         "body":"## Navigation\n\n- Reveal the active folder in the tree as you browse.\n- Reuse recent share listings when you return to a server.\n\n## Updates\n\n- Review new releases from the title bar.\n- Choose whether to check automatically in User Preferences.\n\nSample release for interface testing.",
         "assets":[{"name":"Rivet.exe.sig","state":"uploaded"},{"name":"Rivet.exe","state":"uploaded"}]
     });
+    let mut data = data;
+    for name in crate::trust::FILES {
+        data["assets"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":name,"state":"uploaded"}));
+    }
     parse(&serde_json::to_vec(&data).unwrap(), INSTALLED)
 }
 
@@ -300,6 +353,13 @@ mod tests {
     #[test]
     fn pinned_asset_and_notes() {
         let mut m = release("v1.10.0");
+        assert!(!read(&m).unwrap().unwrap().signed);
+        for name in crate::trust::FILES {
+            m["assets"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"name":name,"state":"uploaded"}));
+        }
         let r = read(&m).unwrap().unwrap();
         assert_eq!(r.notes, "Changes\r\n• Fast folders\r\n");
         assert!(r.signed);

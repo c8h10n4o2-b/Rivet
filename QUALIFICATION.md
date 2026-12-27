@@ -1,4 +1,10 @@
-# Rivet 1.0.0 candidate with signed self-updates
+# Rivet 1.0.0 candidate with root-authorised updates
+
+The tests build an isolated trust root and two disposable signing identities. The existing app trusts the original signer at epoch 1. The next release uses a different signer authorised by the same root at epoch 2. The fixture exercises password-encrypted recovery, Windows key re-protection and signing with a rotated key. It never uses production passwords. The six desktop cases passed. Signed notes replaced untrusted feed text, an altered manifest was rejected before installation, and a modified executable was rejected before exit. Cancellation, rollback after a failed restart, recovery from a locked executable, two windows and tab restoration passed. Rust tests also cover expired, conflicting, altered and older trust records.
+
+Live GitHub asset delivery, disaster recovery on an independent machine and offline custody require separate verification. The tests do not simulate a compromised operating system or lost root credentials.
+
+# Previous Rivet 1.0.0 candidate with signed self-updates
 
 The x64 build is 1,707,008 bytes. All 32 regular Rust tests passed. The additional signed-build test accepted the packaged executable and rejected a changed byte and a different version. The desktop notification and general regression suites passed. The signed build showed 2,695,168 bytes of idle private working set and 0 ms CPU in a five-second sample before the scheduled check. The 20,000-item folder took 177 ms to list in that run.
 
@@ -8,7 +14,7 @@ Run the isolated replacement tests from the project root in the Windows developm
 
 ```powershell
 .\tests\build-update.ps1
-foreach ($case in 'Success','Rollback','Locked','Reject','Cancel') {
+foreach ($case in 'Success','Rollback','Locked','Reject','Cancel','BadManifest') {
     pwsh -NoProfile -File .\tests\qualify.ps1 -Exe .\target\update-test\old\Rivet.exe -InstallTest $case
     if ($LASTEXITCODE) { throw "Failed $case" }
 }

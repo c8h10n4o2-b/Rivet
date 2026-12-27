@@ -1,6 +1,6 @@
 # Rivet 1.0.0 candidate
 
-Native x64 file manager for Windows 11. Run `dist\candidate\Rivet.exe` directly for this candidate. This local build runs as the current user and includes a detached release signature. It leaves Explorer registration and system policy alone.
+Native x64 file manager for Windows 11. Run `dist\Rivet-1.0.0\Rivet.exe` directly for this candidate. This local build runs as the current user and includes a detached release signature. It leaves Explorer registration and system policy alone.
 
 ## Updates
 
@@ -10,22 +10,21 @@ A newer stable version adds an **Update** button to the left of Minimise. Open i
 
 Rivet restores tabs, history, filters and window layouts across an update, even when your normal startup uses a locked layout or default tabs. If the new version fails to initialise its windows, the helper attempts to restore the original build and session. Automatic rollback covers startup only. Keep a separate backup for issues discovered later.
 
-In-place updates require a writable local directory and the filename `Rivet.exe`. **View release on GitHub** opens the release page for manual recovery. Each release needs both `Rivet.exe` and `Rivet.exe.sig`. Missing assets disable automatic installation. The signature authenticates the Windows x64 binary and version to Rivet. Windows may still show an unknown publisher because this build lacks an Authenticode certificate.
+In-place updates require a writable local directory and the filename `Rivet.exe`. **View release on GitHub** opens the release page for manual recovery. Each release needs the executable, signed release manifest, root-authorised trust record and their three detached signatures. Missing assets disable automatic installation. The signature authenticates the Windows x64 binary and version to Rivet. Windows may still show an unknown publisher because this build lacks an Authenticode certificate.
 
 ## Signing a release
 
-Build with the same version in Cargo and the Windows product metadata. Sign the final binary after any resource edits. In PowerShell 7.2 or later run
+Use PowerShell 7.2 or later with the Windows development environment loaded and a clean checkout. Commit the intended source and release notes before preparing the package.
 
 ```powershell
-.\scripts\sign-release.ps1 -Exe .\dist\candidate\Rivet.exe
-.\scripts\sign-release.ps1 -Exe .\dist\candidate\Rivet.exe -VerifyOnly
-$env:RIVET_VERIFY_EXE = (Resolve-Path .\dist\candidate\Rivet.exe).Path
-cargo test --locked signature::tests::signed_build -- --ignored
+.\scripts\Rivet-Release.ps1 -NotesFile .\RELEASE-NOTES.md
 ```
 
-When authorised to publish, use a matching stable tag such as `v1.0.1` at `c8h10n4o2-b/Rivet` and attach both files with those exact names. Keep the version immutable. Signing does not publish anything.
+This runs tests, builds x64 Windows Rivet, signs the binary and manifest, checks the package with the native verifier and leaves seven files under `dist\Rivet-<version>`. It never pushes, tags or publishes. Keep the Windows product version, Cargo version and GitHub tag in sync. Use a new version for each published build.
 
-The public trust anchor is `src/release-public.bin`. The private material in `.rivet-signing/release.dpapi` is encrypted for the signing Windows profile and excluded from Git. Never package that folder. Preserve the key and profile with a secure recovery plan before distribution. A copy of the encrypted file alone may be unusable on a new machine. A lost key prevents trusted upgrades to existing installations. The signer's `-Initialize` option is only for a new trust root and refuses to overwrite existing keys.
+After explicit release approval, publish the seven files under the matching stable tag at `c8h10n4o2-b/Rivet`. They are `Rivet.exe`, `Rivet.exe.sig`, `Rivet-trust.json`, `Rivet-trust.sig`, `Rivet-manifest.json`, `Rivet-manifest.sig` and `SHA256SUMS.txt`. The checksum list is for independent inspection. Do not reformat the signed JSON or change the executable after signing.
+
+See [RECOVERY.md](RECOVERY.md) for key backup, disaster recovery and rotation. Treat the entire `.rivet-signing` directory as confidential. It is excluded from source control.
 
 ## Network addresses
 

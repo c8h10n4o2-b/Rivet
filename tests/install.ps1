@@ -6,7 +6,12 @@ $oldHash=(Get-FileHash $bin).Hash
 $feed="$base\feed"
 Copy-Item -LiteralPath "$fixture\feed" -Destination $feed -Recurse
 if($InstallTest -eq 'Reject'){
-    [IO.File]::AppendAllText("$feed\Rivet.exe",'tamper')
+    $bytes=[IO.File]::ReadAllBytes("$feed\Rivet.exe")
+    $bytes[0]=$bytes[0] -bxor 1
+    [IO.File]::WriteAllBytes("$feed\Rivet.exe",$bytes)
+}
+if($InstallTest -eq 'BadManifest'){
+    [IO.File]::AppendAllText("$feed\Rivet-manifest.json",' ')
 }
 if($InstallTest -eq 'Rollback'){[IO.File]::WriteAllText("$feed\fail",'1')}
 function Get-TestInstance {
@@ -32,12 +37,27 @@ try {
     $dlg=[Probe]::Owned($h,'#32770')
     Assert-Result ($dlg -ne 0) 'No update review'
     $update=[Probe]::GetDlgItem($dlg,217)
+    if($InstallTest -eq 'BadManifest'){
+        for($i=0;$i -lt 70;$i++){
+            $why=[Probe]::Text([Probe]::GetDlgItem($dlg,214))
+            if($why -like '*signature is invalid*'){break}
+            Start-Sleep -Milliseconds 100
+        }
+        Assert-Result ($why -like '*signature is invalid*' -and ![Probe]::IsWindowEnabled($update)) 'Manifest tampering not blocked'
+        Send-RivetCmd $dlg 2
+        Write-Host 'PASS invalid manifest rejected before install'
+        return
+    }
     for($i=0;$i -lt 50 -and ![Probe]::IsWindowEnabled($update);$i++){Start-Sleep -Milliseconds 100}
     Assert-Result ([Probe]::IsWindowEnabled($update)) ([Probe]::Text([Probe]::GetDlgItem($dlg,215)))
+    Assert-Result ([Probe]::Text([Probe]::GetDlgItem($dlg,214)) -eq 'Signed test release with rotated key') 'Unauthenticated notes'
     [void][Probe]::PostMessage($update,245,0,0)
     if($InstallTest -eq 'Cancel'){Start-Sleep -Milliseconds 120;Send-RivetCmd $dlg 2}
     if($InstallTest -in 'Reject','Cancel'){
-        Start-Sleep -Milliseconds 1650
+        Start-Sleep -Milliseconds 2100
+        if($InstallTest -eq 'Reject'){
+            for($i=0;$i -lt 60 -and ![Probe]::IsWindowEnabled([Probe]::GetDlgItem($dlg,216));$i++){Start-Sleep -Milliseconds 100}
+        }
         Assert-Result (!$procR.HasExited -and (Get-FileHash $bin).Hash -eq $oldHash) 'Original build changed'
         if($InstallTest -eq 'Reject'){
             $why=[Probe]::Text([Probe]::GetDlgItem($dlg,215))

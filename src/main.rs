@@ -13,6 +13,7 @@ mod preview;
 mod preview_types;
 mod search;
 mod signature;
+mod trust;
 mod ui;
 mod updates;
 fn main() {

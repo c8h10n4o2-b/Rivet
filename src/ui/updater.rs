@@ -184,7 +184,7 @@ struct Transfer {
     cancelled: Arc<AtomicBool>,
 }
 impl Transfer {
-    fn start(tag: String, snapshot: Session) -> Self {
+    fn start(tag: String, proof: crate::trust::Proof, snapshot: Session) -> Self {
         let (tx, rx) = channel();
         let progress = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -193,7 +193,7 @@ impl Transfer {
         let _ = std::thread::Builder::new()
             .name("signed-update".into())
             .spawn(move || {
-                let _ = tx.send(install::prepare(tag, snapshot, &|n| {
+                let _ = tx.send(install::prepare(tag, proof, snapshot, &|n| {
                     bytes.store(n, Ordering::Relaxed);
                     !stop.load(Ordering::Relaxed)
                 }));
@@ -391,6 +391,7 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
                 if id == 217 {
                     if let Some(release) = release
                         && release.signed
+                        && let Some(proof) = release.proof.clone()
                         && (*state).blocked.is_none()
                         && let Some(snapshot) = (*state).snapshot.take()
                     {
@@ -399,7 +400,7 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
                         EnableWindow(GetDlgItem(h, 216), 0);
                         SetFocus(GetDlgItem(h, IDCANCEL));
                         set(GetDlgItem(h, 215), "Downloading the signed update…");
-                        (*state).transfer = Some(Transfer::start(tag, snapshot));
+                        (*state).transfer = Some(Transfer::start(tag, proof, snapshot));
                         SetTimer(h, 2, 100, None);
                     }
                     return 1;

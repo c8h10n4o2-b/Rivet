@@ -2211,6 +2211,7 @@ pub fn run() {
         }
         let path = settings(portable);
         portable = path == settings(true);
+        crate::trust::configure(portable);
         use std::hash::{Hash, Hasher};
         let mut key = std::hash::DefaultHasher::new();
         path.to_string_lossy().to_lowercase().hash(&mut key);

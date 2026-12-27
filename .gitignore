@@ -1,6 +1,13 @@
 /.tools/
 /.rivet-signing/
 *.dpapi
+*.p8
+*.p8e
+*.pk8
+*.pem
+*.p8.enc
+*.sealed
+/.rivet-recovery/
 *.pfx
 *.p12
 *.key
