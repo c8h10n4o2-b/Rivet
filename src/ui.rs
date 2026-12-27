@@ -195,6 +195,7 @@ struct View {
 enum Event {
     Layout,
     Dpi(RECT),
+    Display,
     Cmd(usize),
     Close,
     Tick,
@@ -225,8 +226,9 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
         WM_SIZE => push(h, Event::Layout),
         WM_DPICHANGED => push(h, Event::Dpi(*(l as *const RECT))),
         WM_SETTINGCHANGE => push(h, Event::ChangeTheme),
+        WM_DISPLAYCHANGE => push(h, Event::Display),
         WM_GETMINMAXINFO => (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 640, y: 360 },
-        WM_TIMER => push(h, Event::Tick),
+        WM_TIMER | WM_APP => push(h, Event::Tick),
         WM_DRAWITEM => {
             let d = &*(l as *const DRAWITEMSTRUCT);
             let dc = d.hDC;
@@ -443,8 +445,9 @@ impl App {
     unsafe fn create(mut cfg: Config, file: Option<PathBuf>, secondary: bool) -> Self {
         let mut layout = cfg.layout.clone();
         if secondary {
-            layout.pos[0] += 36;
-            layout.pos[1] += 36;
+            layout.pos[0] = layout.pos[0].saturating_add(36);
+            layout.pos[1] = layout.pos[1].saturating_add(36);
+            layout.source_dpi = 0;
             layout.max = false;
             cfg.restore = false;
         }
@@ -564,7 +567,11 @@ impl App {
             let mut title = wide(s);
             let col = LVCOLUMNW {
                 mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT,
-                cx: a.px(a.layout.columns[i]),
+                cx: if a.layout.source_dpi == a.dpi && a.layout.column_px[0] >= 80 {
+                    a.layout.column_px[i].clamp(0, 16000)
+                } else {
+                    a.px(a.layout.columns[i])
+                },
                 pszText: title.as_mut_ptr(),
                 fmt: if i == 1 { LVCFMT_RIGHT } else { LVCFMT_LEFT },
                 ..Default::default()
@@ -772,6 +779,13 @@ impl App {
                 l.max = IsZoomed(self.h) != 0
                     || (IsIconic(self.h) != 0 && wp.flags & WPF_RESTORETOMAXIMIZED != 0);
                 let dip = |v: i32| ((v as f64) * 96. / m.dpi as f64).round() as i32;
+                l.source_dpi = m.dpi;
+                l.position_px = [
+                    r.left + m.offset[0] - m.work[0],
+                    r.top + m.offset[1] - m.work[1],
+                    r.right - r.left,
+                    r.bottom - r.top,
+                ];
                 l.pos = [
                     dip(r.left + m.offset[0] - m.work[0]),
                     dip(r.top + m.offset[1] - m.work[1]),
@@ -780,7 +794,8 @@ impl App {
                 ];
             }
             for i in 0..6 {
-                l.columns[i] = self.dip(send(self.c[LIST], LVM_GETCOLUMNWIDTH, i, 0) as _)
+                l.column_px[i] = send(self.c[LIST], LVM_GETCOLUMNWIDTH, i, 0) as _;
+                l.columns[i] = self.dip(l.column_px[i])
             }
             send(
                 self.c[LIST],
@@ -983,13 +998,17 @@ impl App {
         } else {
             self.cache.clone()
         };
-        self.job = Some(search::start(
+        let handle = self.h as usize;
+        self.job = Some(search::start_notifying(
             t.path.clone(),
             t.query.clone(),
             t.recursive,
             self.layout.sort,
             self.layout.desc,
             cache,
+            move || unsafe {
+                PostMessageW(handle as _, WM_APP, 0, 0);
+            },
         ));
         self.timer(20);
         self.status()
@@ -1721,6 +1740,20 @@ impl App {
                     );
                     self.arrange()
                 }
+                Event::Display => {
+                    if IsIconic(self.h) == 0 && IsZoomed(self.h) == 0 {
+                        let [x, y, w, h] = target(&self.capture());
+                        SetWindowPos(
+                            self.h,
+                            null_mut(),
+                            x,
+                            y,
+                            w,
+                            h,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                }
                 Event::ChangeTheme => {
                     if self.cfg.theme == 0 {
                         self.palette();
@@ -1734,11 +1767,7 @@ impl App {
                         self.job = None;
                         self.delay = Some(
                             Instant::now()
-                                + Duration::from_millis(if self.tab().recursive {
-                                    115
-                                } else {
-                                    40
-                                }),
+                                + Duration::from_millis(if self.tab().recursive { 70 } else { 18 }),
                         );
                         self.timer(20)
                     }
@@ -1894,11 +1923,13 @@ pub fn run() {
             }
         }
         let path = settings(portable);
-        let mut handle = path.to_string_lossy().to_lowercase().replace('\\', "/");
-        handle.insert_str(0, "Local\\Rivet-");
+        use std::hash::{Hash, Hasher};
+        let mut key = std::hash::DefaultHasher::new();
+        path.to_string_lossy().to_lowercase().hash(&mut key);
+        let handle = format!("Local\\Rivet-{:016x}", key.finish());
         let mutex =
             windows_sys::Win32::System::Threading::CreateMutexW(null(), 0, wide(handle).as_ptr());
-        let secondary = !mutex.is_null() && GetLastError() == ERROR_ALREADY_EXISTS;
+        let secondary = mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS;
         let (mut cfg, file) = match Config::read(&path) {
             Ok(c) => (c, Some(path)),
             Err(e) => {

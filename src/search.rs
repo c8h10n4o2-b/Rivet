@@ -291,7 +291,23 @@ fn sort(rows: &mut Rows, col: usize, desc: bool) {
     })
 }
 static INDEX_BUSY: AtomicBool = AtomicBool::new(false);
-fn indexed(root: PathBuf, q: Query, tx: SyncSender<Update>, stop: Stop, col: usize, desc: bool) {
+#[derive(Clone)]
+struct Publisher {
+    tx: SyncSender<Update>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+impl Publisher {
+    fn send(&self, u: Update) -> Result<(), mpsc::SendError<Update>> {
+        let notify = matches!(&u, Update::Done(..) | Update::Indexed(_))
+            || matches!(&u,Update::Batch(r) if r.len()==1);
+        self.tx.send(u)?;
+        if notify {
+            (self.wake)()
+        }
+        Ok(())
+    }
+}
+fn indexed(root: PathBuf, q: Query, tx: Publisher, stop: Stop, col: usize, desc: bool) {
     let content = !q.content.is_empty();
     let mut rows = Rows::new();
     if INDEX_BUSY.swap(true, Ordering::AcqRel) {
@@ -350,6 +366,7 @@ fn indexed(root: PathBuf, q: Query, tx: SyncSender<Update>, stop: Stop, col: usi
         let _ = tx.send(Update::Index(ok));
     }
 }
+#[cfg(test)]
 pub fn start(
     root: PathBuf,
     text: String,
@@ -358,7 +375,22 @@ pub fn start(
     desc: bool,
     cache: Option<Arc<Rows>>,
 ) -> Job {
+    start_notifying(root, text, recursive, col, desc, cache, || {})
+}
+pub fn start_notifying(
+    root: PathBuf,
+    text: String,
+    recursive: bool,
+    col: usize,
+    desc: bool,
+    cache: Option<Arc<Rows>>,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Job {
     let (tx, rx) = mpsc::sync_channel(12);
+    let tx = Publisher {
+        tx,
+        wake: Arc::new(wake),
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let job = Job {
         stop: stop.clone(),
@@ -493,4 +525,62 @@ mod tests {
         assert!(is_cloud(0x9000301a));
         assert!(!is_cloud(0xa0000003))
     }
+}
+#[cfg(test)]
+#[test]
+#[ignore = "manual benchmark on a synthetic Rivet fixture"]
+fn benchmark() {
+    let root = std::env::current_dir().unwrap().join("fixtures/large");
+    assert!(root.join("needle-0.txt").is_file());
+    let now = Instant::now();
+    let mut indexed = 0;
+    let probe = crate::index::lookup(&root, "needle", false, &AtomicBool::new(false), |_| {
+        indexed += 1
+    });
+    println!("Index {:?}, {indexed} rows in {:?}", probe, now.elapsed());
+    let mut cached = None;
+    for (text, deep) in [("", false), ("needle", false), ("needle*.txt", true)] {
+        let now = Instant::now();
+        let j = start(
+            root.clone(),
+            text.into(),
+            deep,
+            0,
+            false,
+            if deep { None } else { cached.clone() },
+        );
+        let mut first = None;
+        loop {
+            match j.rx.recv_timeout(Duration::from_secs(15)).unwrap() {
+                Update::Batch(_) => {
+                    first.get_or_insert(now.elapsed());
+                }
+                Update::Done(v, c, m) => {
+                    cached = c;
+                    println!(
+                        "{text:?} {} first {:?}, complete {:?}, {m}",
+                        v.len(),
+                        first,
+                        now.elapsed()
+                    );
+                    assert_eq!(v.len(), if text.is_empty() { 20000 } else { 200 });
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    let j = start(root, "*".into(), true, 0, false, None);
+    while !matches!(j.rx.recv().unwrap(), Update::Batch(_)) {}
+    j.stop.store(true, Ordering::Relaxed);
+    let now = Instant::now();
+    loop {
+        match j.rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(Update::Done(..)) => panic!("expected partial"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => panic!("no cancellation"),
+            _ => {}
+        }
+    }
+    println!("Stopped after first batch in {:?}", now.elapsed());
 }

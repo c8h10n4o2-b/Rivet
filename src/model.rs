@@ -15,7 +15,11 @@ pub fn os(s: &[u16]) -> OsString {
     OsString::from_wide(s.split(|x| *x == 0).next().unwrap())
 }
 pub fn ext(p: &Path) -> PathBuf {
-    let v: Vec<_> = p.as_os_str().encode_wide().collect();
+    let v: Vec<_> = p
+        .as_os_str()
+        .encode_wide()
+        .map(|c| if c == 47 { 92 } else { c })
+        .collect();
     if !p.is_absolute() || v.starts_with(&[92, 92, 63, 92]) {
         return p.into();
     }
@@ -108,6 +112,9 @@ impl Tab {
 pub struct Layout {
     pub device: String,
     pub pos: [i32; 4],
+    pub source_dpi: i32,
+    pub position_px: [i32; 4],
+    pub column_px: [i32; 6],
     pub max: bool,
     pub tree: i32,
     pub columns: [i32; 6],
@@ -121,6 +128,9 @@ impl Default for Layout {
         Self {
             device: String::new(),
             pos: [72, 60, 1120, 700],
+            source_dpi: 0,
+            position_px: [0; 4],
+            column_px: [0; 6],
             max: false,
             tree: 216,
             columns: [305, 105, 110, 165, 120, 300],
@@ -134,7 +144,11 @@ impl Default for Layout {
 impl Layout {
     pub fn rect(&self, work: [i32; 4], dpi: i32) -> [i32; 4] {
         let [left, top, right, bottom] = work;
-        let [x, y, w, h] = self.pos.map(|v| (v.clamp(-100000, 100000) * dpi + 48) / 96);
+        let [x, y, w, h] = if dpi == self.source_dpi {
+            self.position_px.map(|v| v.clamp(-100000, 100000))
+        } else {
+            self.pos.map(|v| (v.clamp(-100000, 100000) * dpi + 48) / 96)
+        };
         let w = w.max(520).min(right - left);
         let h = h.max(320).min(bottom - top);
         [
@@ -249,11 +263,28 @@ pub fn settings(portable: bool) -> PathBuf {
 mod tests {
     use super::*;
     #[test]
+    fn separators() {
+        assert_eq!(
+            ext(Path::new("C:/abc/def")).as_os_str(),
+            OsStr::new(r"\\?\C:\abc\def")
+        )
+    }
+    #[test]
     fn unc() {
         assert_eq!(
             ext(Path::new(r"\\server\share\夜")),
             Path::new(r"\\?\UNC\server\share\夜")
         )
+    }
+    #[test]
+    fn fractional_restore() {
+        let l = Layout {
+            source_dpi: 144,
+            position_px: [41, 37, 1001, 753],
+            ..Default::default()
+        };
+        assert_eq!(l.rect([-1800, 0, 0, 1080], 144), [-1759, 37, 1001, 753]);
+        assert_eq!(l.rect([0, 0, 1600, 900], 96), [72, 60, 1120, 700]);
     }
     #[test]
     fn fit() {

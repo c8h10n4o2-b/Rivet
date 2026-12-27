@@ -1,6 +1,7 @@
 # Exercise only the copy of the binary and synthetic data created below.
 param([Parameter(Mandatory)][string]$Exe)
-$base=Join-Path ([IO.Path]::GetTempPath()) ("Rivet-QA-"+[guid]::NewGuid())
+$qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
+$base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'
 $large=Join-Path $base 'Large'
 $ErrorActionPreference='Stop'
@@ -30,7 +31,7 @@ public static IntPtr Find(int id,IntPtr except){IntPtr h=IntPtr.Zero;int p;while
 function Get-RivetRect($h){$r=New-Object 'Probe+RECT'; [void][Probe]::GetWindowRect($h,[ref]$r); "$($r.x),$($r.y),$($r.r-$r.x),$($r.b-$r.y)"}
 function Start-RivetTest($params){
 $timer=[Diagnostics.Stopwatch]::StartNew()
-$p=Start-Process -FilePath "$base\rivet.exe" -ArgumentList "--portable `"$params`"" -PassThru -WindowStyle Hidden
+$p=Start-Process -FilePath "$base\rivet.exe" -ArgumentList $(if($params){"--portable `"$params`""}else{"--portable"}) -PassThru -WindowStyle Hidden
 do{$h=[Probe]::Find($p.Id,0);if($h -eq 0){Start-Sleep -Milliseconds 5}}while(($h -eq 0) -and !$p.HasExited -and $timer.ElapsedMilliseconds -lt 5000)
 if (($h -eq 0)){throw "No window exit $($p.ExitCode) main $($p.MainWindowTitle)"}
 $first=$timer.Elapsed.TotalMilliseconds;[void][Probe]::ShowWindow($h,5)
@@ -51,13 +52,13 @@ function Measure-Filter($text,$pattern) {
  $list=[Probe]::GetDlgItem($h,24)
  $sw=[Diagnostics.Stopwatch]::StartNew()
  [void][Probe]::Write($q,12,0,$text)
- $initial=-1;$max=0;$started=$false
+ $initial=-1;$max=0.0
  do{
   $t=$sw.Elapsed.TotalMilliseconds
   $n=[int][Probe]::SendMessage($list,4100,0,0)
   $s=[Probe]::Text($bar)
   $max=[Math]::Max($max,($sw.Elapsed.TotalMilliseconds-$t))
-  if($n -eq 0 -or $s -match 'Reading'){$started=$true}
+
   if($n -gt 0 -and $n -lt 20000 -and $initial -lt 0){$initial=$sw.Elapsed.TotalMilliseconds}
   if($s -match $pattern -and $n -eq 200){break}
   [Threading.Thread]::Sleep(1)
@@ -65,14 +66,17 @@ function Measure-Filter($text,$pattern) {
  Assert-Result ($n -eq 200 -and $s -match $pattern) "Unexpected $s"
  "Filter $text first nonempty observation $initial ms; complete $($sw.Elapsed.TotalMilliseconds) ms; max poll $max ms; $s"
 }
-New-Item -ItemType Directory -Path $small,$large | Out-Null
+New-Item -ItemType Directory -Force -Path $qaRoot | Out-Null
+New-Item -ItemType Directory -Path $base,$small,$large | Out-Null
 Copy-Item -LiteralPath $Exe -Destination "$base\rivet.exe"
 try{
+ Write-Host 'Preparing synthetic fixtures'
  foreach($i in 1..3){[IO.File]::WriteAllText("$small\$i.txt",'abc')}
  for($i=0;$i -lt 20000;$i++){
   $prefix=if($i%100 -eq 0){'needle'}else{'sample'}
   [IO.File]::WriteAllText("$large\$prefix-$i.txt",'fixture')
  }
+ Write-Host 'Testing primary, secondary, lock and restart'
  Start-RivetTest $small
  [void][Probe]::MoveWindow($h,120,90,936,612,$true)
  Send-RivetCmd $h 44
@@ -119,7 +123,7 @@ try{
  Close-RivetTest
 }finally{
  if($procR -and !$procR.HasExited){[void][Probe]::PostMessage($h,16,0,0);[void]$procR.WaitForExit(2000)}
- if((Split-Path $base -Parent) -eq ([IO.Path]::GetTempPath().TrimEnd('\')) -and (Split-Path $base -Leaf) -match '^Rivet-QA-[0-9a-f-]{36}$'){
+ if((Split-Path $base -Parent) -eq $qaRoot -and (Split-Path $base -Leaf) -match '^Rivet-QA-[0-9a-f-]{36}$'){
   Remove-Item -LiteralPath $base -Recurse -Force
  }
 }

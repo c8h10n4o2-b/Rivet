@@ -84,6 +84,59 @@ fn copy(p: &Path, to: &Path, stop: &AtomicBool) -> io::Result<()> {
         )
     })
 }
+// A new destination is required at every level. On interruption leave the
+// original intact and report the partial copy. Never traverse a junction.
+fn copy_tree(source: &Path, target: &Path, stop: &AtomicBool) -> io::Result<()> {
+    let attrs = unsafe { GetFileAttributesW(wide(ext(source)).as_ptr()) };
+    if attrs == INVALID_FILE_ATTRIBUTES {
+        return Err(io::Error::last_os_error());
+    }
+    if attrs & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return copy(source, target, stop);
+    }
+    if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::other(
+            "Extended-path directory links or cloud roots require Shell support",
+        ));
+    }
+    let from = std::fs::canonicalize(ext(source))?;
+    let parent = std::fs::canonicalize(ext(target.parent().unwrap()))?;
+    if parent
+        .to_string_lossy()
+        .to_lowercase()
+        .starts_with(&format!("{}\\", from.to_string_lossy().to_lowercase()))
+        || parent
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&from.to_string_lossy())
+    {
+        return Err(io::Error::other("Cannot copy a directory inside itself"));
+    }
+    let mut pending = vec![(source.to_owned(), target.to_owned())];
+    while let Some((src, dst)) = pending.pop() {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        std::fs::create_dir(ext(&dst))?;
+        for entry in std::fs::read_dir(ext(&src))? {
+            let e = entry?;
+            let p = e.path();
+            let d = dst.join(e.file_name());
+            use std::os::windows::fs::MetadataExt;
+            let a = e.metadata()?.file_attributes();
+            if a & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io::Error::other(
+                    "Reparse point encountered. Use the Windows Shell for this tree.",
+                ));
+            }
+            if a & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                pending.push((p, d))
+            } else {
+                copy(&p, &d, stop)?
+            }
+        }
+    }
+    Ok(())
+}
 fn item(p: &Path) -> windows::core::Result<IShellItem> {
     unsafe { SHCreateItemFromParsingName(PCWSTR(wide(p).as_ptr()), None) }
 }
@@ -226,9 +279,9 @@ fn execute(
                 if matches!(action, Action::Move(_)) {
                     rename(f, &target)
                 } else {
-                    copy(f, &target, stop)
+                    copy_tree(f, &target, stop)
                 }
-                .map_err(|e| format!("{i} completed. Extended path • {}: {e}", label(f)))?;
+                .map_err(|e| format!("{i} completed. Extended path • {}: {e}. A partial directory copy may remain.", label(f)))?;
                 report(i + 1)
             }
         }
@@ -286,7 +339,16 @@ mod tests {
                 break;
             }
         }
-        std::fs::remove_file(ext(&h)).unwrap();
+        let dest = root.join("destination");
+        std::fs::create_dir(&dest).unwrap();
+        execute(0, &[dir.clone()], Action::Copy(dest.clone()), &stop, |_| {}).unwrap();
+        let new = dest.join(dir.file_name().unwrap());
+        assert_eq!(std::fs::read(ext(&new.join("moved.txt"))).unwrap(), b"two");
+        assert!(copy_tree(&dir, &new, &stop).is_err());
+        assert!(copy_tree(&dir, &dir.join("cycle"), &stop).is_err());
+        execute(0, &[h.clone()], Action::Move(dest.clone()), &stop, |_| {}).unwrap();
+        assert!(!ext(&h).exists());
+        assert_eq!(std::fs::read(dest.join("moved.txt")).unwrap(), b"two");
         std::fs::remove_file(ext(&f)).unwrap();
         std::fs::remove_dir_all(ext(&root)).unwrap();
     }
