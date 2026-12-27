@@ -1,6 +1,10 @@
+#![windows_subsystem = "windows"]
+mod clipboard;
 mod index;
 mod model;
-mod search;
-fn main() {}
-mod clipboard;
 mod ops;
+mod search;
+mod ui;
+fn main() {
+    ui::run()
+}

@@ -1,0 +1,1949 @@
+//! Window callbacks answer synchronous display requests. All mutations are
+//! queued and applied by the outer pump, including during nested Shell loops.
+#![allow(unsafe_op_in_unsafe_fn)]
+use crate::{
+    clipboard,
+    model::*,
+    ops::{self, Action},
+    search::{self, Rows, Stop, Update},
+};
+use std::{
+    cell::RefCell,
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+    ptr::{null, null_mut},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
+    },
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        Storage::FileSystem::*,
+        System::{LibraryLoader::*, Registry::*},
+        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::w,
+};
+const TITLES: [&str; 6] = ["Name", "Size", "Type", "Modified", "Availability", "Folder"];
+const CLASS: *const u16 = w!("Rivet.Main.1");
+const BACK: usize = 10;
+const NEXT: usize = 11;
+const UP: usize = 12;
+const REFRESH: usize = 13;
+const FAV: usize = 14;
+const MODE: usize = 15;
+const MENU: usize = 16;
+const ADD: usize = 17;
+const CLOSE: usize = 18;
+const ADDR: usize = 21;
+const QUERY: usize = 22;
+const TABS: usize = 23;
+const LIST: usize = 24;
+const TREE: usize = 25;
+const STATUS: usize = 26;
+const PREVIEW: usize = 27;
+const APPLY: usize = 28;
+const CANCEL: usize = 29;
+const NEW: usize = 40;
+const REOPEN: usize = 41;
+const PIN: usize = 42;
+const DUP: usize = 43;
+const DEFAULT: usize = 44;
+const LOCK: usize = 45;
+const SESSION: usize = 46;
+const THEME: usize = 47;
+const PANE: usize = 48;
+const STAR: usize = 49;
+const OPEN: usize = 50;
+const COPY: usize = 51;
+const CUT: usize = 52;
+const PASTE: usize = 53;
+const RENAME: usize = 54;
+const DELETE: usize = 55;
+const MKDIR: usize = 56;
+const PROP: usize = 57;
+const WITH: usize = 58;
+const PATH: usize = 59;
+const ALL: usize = 60;
+const HELP: usize = 61;
+const NEWTAB: usize = 62;
+const EXIT: usize = 63;
+const ITEMS: usize = 64;
+const TABMENU: usize = 65;
+const SORT: usize = 70;
+const COL: usize = 80;
+const BOOKMARK: usize = 100;
+type H = HWND;
+fn send(h: H, m: u32, w: usize, l: isize) -> isize {
+    unsafe { SendMessageW(h, m, w, l) }
+}
+fn ptr<T>(x: &T) -> isize {
+    x as *const _ as isize
+}
+fn set(h: H, s: impl AsRef<std::ffi::OsStr>) {
+    unsafe {
+        SetWindowTextW(h, wide(s).as_ptr());
+    }
+}
+fn read(h: H) -> std::ffi::OsString {
+    unsafe {
+        let mut s = vec![0; GetWindowTextLengthW(h) as usize + 1];
+        GetWindowTextW(h, s.as_mut_ptr(), s.len() as _);
+        os(&s)
+    }
+}
+fn show(h: H, b: bool) {
+    unsafe {
+        ShowWindow(h, if b { SW_SHOWNA } else { SW_HIDE });
+    }
+}
+fn key(k: u16) -> bool {
+    unsafe { GetKeyState(k as i32) < 0 }
+}
+fn pos() -> POINT {
+    unsafe {
+        let mut p = POINT::default();
+        GetCursorPos(&mut p);
+        p
+    }
+}
+fn hit(t: H, mut pt: POINT) -> isize {
+    unsafe {
+        ScreenToClient(t, &mut pt);
+        let mut ht = TCHITTESTINFO { pt, flags: 0 };
+        send(t, TCM_HITTEST, 0, &mut ht as *mut _ as _)
+    }
+}
+fn rect(h: H) -> RECT {
+    unsafe {
+        let mut r = RECT::default();
+        GetClientRect(h, &mut r);
+        r
+    }
+}
+fn message(h: H, s: &str, style: u32) -> i32 {
+    unsafe { MessageBoxW(h, wide(s).as_ptr(), w!("Rivet"), style) }
+}
+fn error(h: H, s: impl ToString) {
+    message(h, &s.to_string(), MB_ICONWARNING);
+}
+fn point(l: isize) -> (i32, i32) {
+    (l as i16 as i32, (l >> 16) as i16 as i32)
+}
+fn selected(l: H) -> Vec<usize> {
+    let mut idx = -1;
+    let mut v = vec![];
+    loop {
+        idx = send(l, LVM_GETNEXTITEM, idx as usize, LVNI_SELECTED as _);
+        if idx < 0 {
+            break;
+        }
+        v.push(idx as usize)
+    }
+    v
+}
+fn select(h: H, i: isize, v: u32) {
+    let item = LVITEMW {
+        stateMask: LVIS_SELECTED | LVIS_FOCUSED,
+        state: v,
+        ..Default::default()
+    };
+    send(h, LVM_SETITEMSTATE, i as usize, ptr(&item));
+}
+fn focus(h: H) {
+    unsafe {
+        SetFocus(h);
+    }
+}
+fn edit(h: H) {
+    focus(h);
+    send(h, EM_SETSEL, 0, -1);
+}
+fn redraw(h: H) {
+    unsafe {
+        InvalidateRect(h, null(), 1);
+    }
+}
+fn system_dark() -> bool {
+    unsafe {
+        let mut v = 1u32;
+        let mut n = 4;
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            &mut v as *mut _ as _,
+            &mut n,
+        );
+        v == 0
+    }
+}
+#[derive(Default)]
+struct View {
+    rows: Rows,
+    dark: bool,
+    bg: HBRUSH,
+    field: HBRUSH,
+}
+enum Event {
+    Layout,
+    Dpi(RECT),
+    Cmd(usize),
+    Close,
+    Tick,
+    Query,
+    Select,
+    Tab(usize),
+    Go(usize),
+    Expand(usize, isize),
+    Drag,
+    Down(i32),
+    Motion(i32),
+    Release,
+    Drop(Vec<PathBuf>),
+    ChangeTheme,
+}
+thread_local! {static QUEUE:RefCell<VecDeque<(H,Event)>>=RefCell::new(VecDeque::new());}
+fn push(h: H, e: Event) {
+    QUEUE.with_borrow_mut(|q| q.push_back((h, e)))
+}
+unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
+    let v = GetWindowLongPtrW(h, GWLP_USERDATA) as *const View;
+    if v.is_null() {
+        return DefWindowProcW(h, m, w, l);
+    }
+    let v = &*v;
+    match m {
+        WM_CLOSE => push(h, Event::Close),
+        WM_SIZE => push(h, Event::Layout),
+        WM_DPICHANGED => push(h, Event::Dpi(*(l as *const RECT))),
+        WM_SETTINGCHANGE => push(h, Event::ChangeTheme),
+        WM_GETMINMAXINFO => (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 640, y: 360 },
+        WM_TIMER => push(h, Event::Tick),
+        WM_ERASEBKGND => {
+            FillRect(w as _, &rect(h), v.bg);
+            return 1;
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
+            let dc = w as HDC;
+            let field = m == WM_CTLCOLOREDIT;
+            SetTextColor(dc, if v.dark { 0xf5f4ef } else { 0x252321 });
+            SetBkColor(
+                dc,
+                match (v.dark, field) {
+                    (true, true) => 0x282421,
+                    (true, _) => 0x211e1c,
+                    (false, true) => 0xffffff,
+                    _ => 0xf6f5f3,
+                },
+            );
+            return if field { v.field } else { v.bg } as isize;
+        }
+        WM_COMMAND => {
+            let id = w & 65535;
+            if id == QUERY && w >> 16 == EN_CHANGE as usize {
+                push(h, Event::Query)
+            } else if w >> 16 == 0 && id != ADDR && id != QUERY {
+                push(h, Event::Cmd(id))
+            }
+        }
+        WM_NOTIFY => {
+            let n = &*(l as *const NMHDR);
+            match (n.idFrom, n.code) {
+                (LIST, LVN_GETDISPINFOW) => {
+                    let item = &mut (*(l as *mut NMLVDISPINFOW)).item;
+                    if let Some(r) = v.rows.get(item.iItem as usize) {
+                        if item.mask & LVIF_TEXT != 0
+                            && item.cchTextMax > 0
+                            && !item.pszText.is_null()
+                        {
+                            let s = wide(r.cell(item.iSubItem as _));
+                            let count = s.len().min(item.cchTextMax as _);
+                            std::ptr::copy_nonoverlapping(s.as_ptr(), item.pszText, count);
+                            *item.pszText.add(count - 1) = 0
+                        }
+                        item.iImage = r.dir as i32;
+                    }
+                }
+                (LIST, LVN_ITEMCHANGED | LVN_ODSTATECHANGED) => push(h, Event::Select),
+                (LIST, LVN_BEGINDRAG) => push(h, Event::Drag),
+                (LIST, LVN_COLUMNCLICK) => push(
+                    h,
+                    Event::Cmd(SORT + (*(l as *const NMLISTVIEW)).iSubItem as usize),
+                ),
+                (LIST, NM_DBLCLK) => {
+                    if (*(l as *const NMLISTVIEW)).iItem >= 0 {
+                        push(h, Event::Cmd(OPEN))
+                    }
+                }
+                (LIST, NM_RCLICK) => push(h, Event::Cmd(ITEMS)),
+                (TABS, TCN_SELCHANGE) => push(
+                    h,
+                    Event::Tab(send(n.hwndFrom, TCM_GETCURSEL, 0, 0) as usize),
+                ),
+                (TABS, NM_RCLICK) => push(h, Event::Cmd(TABMENU)),
+                (TREE, TVN_SELCHANGEDW) => {
+                    let t = &*(l as *const NMTREEVIEWW);
+                    if t.action != 0 {
+                        push(h, Event::Go(t.itemNew.lParam as _))
+                    }
+                }
+                (TREE, TVN_ITEMEXPANDINGW) => {
+                    let t = &*(l as *const NMTREEVIEWW);
+                    if t.action == TVE_EXPAND {
+                        push(h, Event::Expand(t.itemNew.lParam as _, t.itemNew.hItem))
+                    }
+                }
+                _ => {}
+            }
+        }
+        WM_LBUTTONDOWN => push(h, Event::Down(point(l).0)),
+        WM_MOUSEMOVE => {
+            if GetCapture() == h {
+                push(h, Event::Motion(point(l).0))
+            }
+        }
+        WM_LBUTTONUP => push(h, Event::Release),
+        WM_DROPFILES => {
+            let files = clipboard::paths(w as _);
+            DragFinish(w as _);
+            push(h, Event::Drop(files))
+        }
+        WM_XBUTTONUP => push(h, Event::Cmd(if w >> 16 == 1 { BACK } else { NEXT })),
+        _ => return DefWindowProcW(h, m, w, l),
+    }
+    0
+}
+#[derive(Clone, Default)]
+struct Monitor {
+    name: String,
+    work: [i32; 4],
+    offset: [i32; 2],
+    dpi: i32,
+}
+unsafe fn monitor(m: HMONITOR) -> Monitor {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as _;
+    GetMonitorInfoW(m, &mut info.monitorInfo);
+    let r = info.monitorInfo.rcWork;
+    let a = info.monitorInfo.rcMonitor;
+    let (mut x, mut y) = (96, 96);
+    GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    Monitor {
+        name: os(&info.szDevice).to_string_lossy().into(),
+        work: [r.left, r.top, r.right, r.bottom],
+        offset: [r.left - a.left, r.top - a.top],
+        dpi: x.max(96) as i32,
+    }
+}
+unsafe extern "system" fn mon(m: HMONITOR, _: HDC, _: *mut RECT, l: isize) -> i32 {
+    (*(l as *mut Vec<Monitor>)).push(monitor(m));
+    1
+}
+fn target(l: &Layout) -> [i32; 4] {
+    unsafe {
+        let mut list = Vec::<Monitor>::new();
+        EnumDisplayMonitors(null_mut(), null(), Some(mon), &mut list as *mut _ as _);
+        let m = list
+            .into_iter()
+            .find(|m| m.name == l.device)
+            .unwrap_or_else(|| {
+                monitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY))
+            });
+        l.rect(m.work, m.dpi)
+    }
+}
+enum Reply {
+    Nodes(u32, isize, Vec<PathBuf>, String),
+    Progress(usize),
+    Finished(Result<(), String>, u32, bool),
+    Icons([usize; 2]),
+}
+struct App {
+    h: H,
+    c: [H; 30],
+    view: Box<View>,
+    cfg: Config,
+    layout: Layout,
+    file: Option<PathBuf>,
+    font: HFONT,
+    dpi: i32,
+    closed: Vec<Tab>,
+    tree: Vec<PathBuf>,
+    expanded: HashSet<usize>,
+    epoch: u32,
+    tree_stop: Stop,
+    tx: Sender<Reply>,
+    rx: Receiver<Reply>,
+    cache: Option<Arc<Rows>>,
+    job: Option<search::Job>,
+    delay: Option<Instant>,
+    start: Instant,
+    info: String,
+    indexed: bool,
+    scanning: bool,
+    selection: bool,
+    prompt: Option<(bool, Vec<PathBuf>)>,
+    op: Option<Stop>,
+    progress: String,
+    split: bool,
+    drag: Vec<PathBuf>,
+    moving: Option<usize>,
+    last_tick: u32,
+}
+impl App {
+    fn tab(&self) -> &Tab {
+        &self.cfg.tabs[self.cfg.active]
+    }
+    fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.cfg.tabs[self.cfg.active]
+    }
+    fn px(&self, v: i32) -> i32 {
+        (v * self.dpi + 48) / 96
+    }
+    fn dip(&self, v: i32) -> i32 {
+        (v * 96 + if v < 0 { -self.dpi / 2 } else { self.dpi / 2 }) / self.dpi
+    }
+    unsafe fn create(mut cfg: Config, file: Option<PathBuf>, secondary: bool) -> Self {
+        let mut layout = cfg.layout.clone();
+        if secondary {
+            layout.pos[0] += 36;
+            layout.pos[1] += 36;
+            layout.max = false;
+            cfg.restore = false;
+        }
+        let [x, y, w, h] = target(&layout);
+        let hwnd = CreateWindowExW(
+            WS_EX_ACCEPTFILES,
+            CLASS,
+            w!("Rivet"),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            x,
+            y,
+            w,
+            h,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(
+            !hwnd.is_null(),
+            "Window: {}",
+            std::io::Error::last_os_error()
+        );
+        let (tx, rx) = channel();
+        let mut a = App {
+            h: hwnd,
+            c: [null_mut(); 30],
+            cfg,
+            layout,
+            file,
+            view: Box::default(),
+            font: null_mut(),
+            dpi: GetDpiForWindow(hwnd).max(96) as i32,
+            closed: vec![],
+            tree: vec![],
+            expanded: HashSet::new(),
+            epoch: 0,
+            tree_stop: Arc::default(),
+            tx,
+            rx,
+            cache: None,
+            job: None,
+            delay: None,
+            start: Instant::now(),
+            info: String::new(),
+            indexed: false,
+            scanning: false,
+            selection: false,
+            prompt: None,
+            op: None,
+            progress: String::new(),
+            split: false,
+            drag: vec![],
+            moving: None,
+            last_tick: 0,
+        };
+        a.palette();
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr(&*a.view));
+        for (id, name) in [
+            (BACK, "←"),
+            (NEXT, "→"),
+            (UP, "↑"),
+            (REFRESH, "↻"),
+            (FAV, "★"),
+            (MODE, "Folder ▾"),
+            (MENU, "☰"),
+            (ADD, "＋"),
+            (CLOSE, "×"),
+            (APPLY, "Apply"),
+            (CANCEL, "Cancel"),
+        ] {
+            a.control(id, w!("BUTTON"), name, BS_FLAT as _);
+        }
+        for id in [ADDR, QUERY] {
+            a.control(id, w!("EDIT"), "", WS_BORDER | ES_AUTOHSCROLL as u32);
+            send(a.c[id], EM_SETLIMITTEXT, 32767, 0);
+        }
+        send(
+            a.c[QUERY],
+            EM_SETCUEBANNER,
+            1,
+            w!("Search names   Ctrl+F") as _,
+        );
+        a.control(TABS, WC_TABCONTROLW, "", TCS_SINGLELINE | TCS_FOCUSNEVER);
+        a.control(
+            TREE,
+            WC_TREEVIEWW,
+            "",
+            TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_INFOTIP,
+        );
+        a.control(
+            LIST,
+            WC_LISTVIEWW,
+            "",
+            LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
+        );
+        a.control(STATUS, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
+        a.control(PREVIEW, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
+        a.set_font();
+        a.colors();
+        let l = a.c[LIST];
+        send(
+            l,
+            LVM_SETEXTENDEDLISTVIEWSTYLE,
+            0,
+            (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP | LVS_EX_LABELTIP)
+                as _,
+        );
+        for (i, s) in TITLES.iter().enumerate() {
+            let mut title = wide(s);
+            let col = LVCOLUMNW {
+                mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT,
+                cx: a.px(a.layout.columns[i]),
+                pszText: title.as_mut_ptr(),
+                fmt: if i == 1 { LVCFMT_RIGHT } else { LVCFMT_LEFT },
+                ..Default::default()
+            };
+            send(l, LVM_INSERTCOLUMNW, i, ptr(&col));
+        }
+        send(l, LVM_SETCOLUMNORDERARRAY, 6, ptr(&a.layout.order));
+        a.arrange();
+        a.roots();
+        a.navigate();
+        a.timer(20);
+        let tx = a.tx.clone();
+        std::thread::spawn(move || {
+            let mut icons = [0; 2];
+            for (i, attr) in [FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_DIRECTORY]
+                .into_iter()
+                .enumerate()
+            {
+                let mut fi = SHFILEINFOW::default();
+                SHGetFileInfoW(
+                    w!("Rivet"),
+                    attr,
+                    &mut fi,
+                    size_of::<SHFILEINFOW>() as _,
+                    SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+                );
+                icons[i] = fi.hIcon as usize;
+            }
+            if tx.send(Reply::Icons(icons)).is_err() {
+                for i in icons {
+                    DestroyIcon(i as _);
+                }
+            }
+        });
+        ShowWindow(hwnd, if a.layout.max { SW_MAXIMIZE } else { SW_SHOW });
+        focus(l);
+        a
+    }
+    unsafe fn control(&mut self, id: usize, class: *const u16, title: &str, style: u32) {
+        self.c[id] = CreateWindowExW(
+            0,
+            class,
+            wide(title).as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style,
+            0,
+            0,
+            1,
+            1,
+            self.h,
+            id as _,
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!self.c[id].is_null(), "control {id}");
+    }
+    fn timer(&mut self, ms: u32) {
+        if self.last_tick != ms {
+            unsafe {
+                SetTimer(self.h, 1, ms, None);
+            }
+            self.last_tick = ms;
+        }
+    }
+    fn palette(&mut self) {
+        unsafe {
+            let v = &mut self.view;
+            v.dark = match self.cfg.theme {
+                0 => system_dark(),
+                2 => true,
+                _ => false,
+            };
+            if !v.bg.is_null() {
+                DeleteObject(v.bg);
+                DeleteObject(v.field);
+            }
+            v.bg = CreateSolidBrush(if v.dark { 0x211e1c } else { 0xf6f5f3 });
+            v.field = CreateSolidBrush(if v.dark { 0x282421 } else { 0xffffff });
+            let dark = v.dark as i32;
+            DwmSetWindowAttribute(
+                self.h,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as _,
+                &dark as *const _ as _,
+                4,
+            );
+        }
+    }
+    fn colors(&self) {
+        unsafe {
+            let d = self.view.dark;
+            let fg = if d { 0xf5f3ef } else { 0x282420 };
+            let bg = if d { 0x282421 } else { 0xffffff };
+            for c in self.c.iter().filter(|c| !c.is_null()) {
+                SetWindowTheme(
+                    *c,
+                    if d {
+                        w!("DarkMode_Explorer")
+                    } else {
+                        w!("Explorer")
+                    },
+                    null(),
+                );
+                redraw(*c);
+            }
+            for (id, m, v) in [
+                (LIST, LVM_SETBKCOLOR, bg),
+                (LIST, LVM_SETTEXTBKCOLOR, bg),
+                (LIST, LVM_SETTEXTCOLOR, fg),
+                (TREE, TVM_SETBKCOLOR, bg),
+                (TREE, TVM_SETTEXTCOLOR, fg),
+            ] {
+                send(self.c[id], m, 0, v);
+            }
+            redraw(self.h);
+        }
+    }
+    fn set_font(&mut self) {
+        unsafe {
+            let old = self.font;
+            self.font = CreateFontW(
+                -self.px(14),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as _,
+                0,
+                0,
+                CLEARTYPE_QUALITY as _,
+                0,
+                w!("Segoe UI"),
+            );
+            for h in self.c.iter().filter(|h| !h.is_null()) {
+                send(*h, WM_SETFONT, self.font as _, 1);
+            }
+            if !old.is_null() {
+                DeleteObject(old);
+            }
+        }
+    }
+    fn arrange(&self) {
+        let r = rect(self.h);
+        let w = self.dip(r.right);
+        let h = self.dip(r.bottom);
+        let place = |id: usize, x: i32, y: i32, width: i32, height: i32| unsafe {
+            MoveWindow(
+                self.c[id],
+                self.px(x),
+                self.px(y),
+                self.px(width.max(1)),
+                self.px(height.max(1)),
+                1,
+            )
+        };
+        let tree = self.layout.tree.min((w / 2).max(100));
+        let pane = if self.layout.preview && w > 740 {
+            220
+        } else {
+            0
+        };
+        place(TABS, 6, 5, w - 109, 28);
+        place(ADD, w - 100, 4, 29, 26);
+        place(CLOSE, w - 69, 4, 29, 26);
+        place(MENU, w - 37, 4, 31, 26);
+        for i in 0..5 {
+            place(BACK + i, 6 + i as i32 * 32, 36, 30, 28);
+        }
+        let search = (w / 4).clamp(145, 400);
+        let asking = self.prompt.is_some();
+        place(
+            ADDR,
+            169,
+            37,
+            if asking { w - 320 } else { w - search - 259 },
+            26,
+        );
+        place(QUERY, w - search - 84, 37, search, 26);
+        place(MODE, w - 81, 36, 75, 28);
+        place(APPLY, w - 145, 36, 66, 28);
+        place(CANCEL, w - 76, 36, 70, 28);
+        for id in [APPLY, CANCEL] {
+            show(self.c[id], asking)
+        }
+        for id in [QUERY, MODE] {
+            show(self.c[id], !asking)
+        }
+        place(TREE, 0, 70, tree, h - 96);
+        place(LIST, tree + 5, 70, w - tree - 5 - pane, h - 96);
+        show(self.c[PREVIEW], pane > 0);
+        place(PREVIEW, w - pane + 10, 82, pane - 18, h - 116);
+        place(STATUS, 10, h - 22, w - 20, 21);
+    }
+
+    fn capture(&self) -> Layout {
+        unsafe {
+            let mut l = self.layout.clone();
+            let mut wp = WINDOWPLACEMENT::default();
+            wp.length = size_of::<WINDOWPLACEMENT>() as _;
+            if GetWindowPlacement(self.h, &mut wp) != 0 {
+                let r = wp.rcNormalPosition;
+                let m = monitor(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST));
+                l.device = m.name;
+                l.max = IsZoomed(self.h) != 0
+                    || (IsIconic(self.h) != 0 && wp.flags & WPF_RESTORETOMAXIMIZED != 0);
+                let dip = |v: i32| ((v as f64) * 96. / m.dpi as f64).round() as i32;
+                l.pos = [
+                    dip(r.left + m.offset[0] - m.work[0]),
+                    dip(r.top + m.offset[1] - m.work[1]),
+                    dip(r.right - r.left),
+                    dip(r.bottom - r.top),
+                ];
+            }
+            for i in 0..6 {
+                l.columns[i] = self.dip(send(self.c[LIST], LVM_GETCOLUMNWIDTH, i, 0) as _)
+            }
+            send(
+                self.c[LIST],
+                LVM_GETCOLUMNORDERARRAY,
+                6,
+                l.order.as_mut_ptr() as _,
+            );
+            l
+        }
+    }
+    fn save(&mut self, explicit: bool) -> bool {
+        if let Some(p) = &self.file {
+            let l = self.capture();
+            if let Err(e) = self.cfg.save(p, l, explicit) {
+                error(
+                    self.h,
+                    format!("Layout and tabs could not be saved.\n{}\n{e}", p.display()),
+                );
+                return false;
+            }
+        }
+        true
+    }
+    fn node(&mut self, parent: isize, p: PathBuf, title: String) -> isize {
+        let mut s = wide(title);
+        let item = TVITEMW {
+            mask: TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN,
+            pszText: s.as_mut_ptr(),
+            lParam: self.tree.len() as _,
+            cChildren: 1,
+            ..Default::default()
+        };
+        self.tree.push(p);
+        let insert = TVINSERTSTRUCTW {
+            hParent: parent,
+            hInsertAfter: TVI_LAST,
+            Anonymous: TVINSERTSTRUCTW_0 { item },
+        };
+        send(self.c[TREE], TVM_INSERTITEMW, 0, ptr(&insert))
+    }
+    fn roots(&mut self) {
+        self.epoch += 1;
+        self.tree_stop.store(true, Ordering::Relaxed);
+        self.tree_stop = Arc::default();
+        self.expanded.clear();
+        send(self.c[TREE], TVM_DELETEITEM, 0, TVI_ROOT);
+        self.tree.clear();
+        self.node(TVI_ROOT, home(), "Home".into());
+        for s in ["Desktop", "Documents", "Downloads", "Pictures"] {
+            self.node(TVI_ROOT, home().join(s), s.into());
+        }
+        for v in ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"] {
+            if let Some(v) = std::env::var_os(v) {
+                let p = PathBuf::from(v);
+                if !self.tree.contains(&p) {
+                    self.node(TVI_ROOT, p.clone(), label(&p));
+                }
+            }
+        }
+        for f in self.cfg.favourites.clone() {
+            self.node(TVI_ROOT, f.path.clone(), format!("★  {}", label(&f.path)));
+        }
+        let drives = unsafe { GetLogicalDrives() };
+        for i in 0..26 {
+            if drives & (1 << i) != 0 {
+                let d = format!("{}:\\", (65 + i) as u8 as char);
+                self.node(TVI_ROOT, d.clone().into(), d);
+            }
+        }
+    }
+    fn expand(&mut self, i: usize, id: isize) {
+        let Some(p) = self.tree.get(i).cloned() else {
+            return;
+        };
+        if !self.expanded.insert(i) {
+            return;
+        }
+        let (tx, epoch, stop) = (self.tx.clone(), self.epoch, self.tree_stop.clone());
+        std::thread::spawn(move || {
+            let mut children = vec![];
+            let e = search::list(&p, &stop, |r| {
+                if r.dir {
+                    children.push(r.path)
+                }
+            })
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+            children.sort_unstable();
+            if !stop.load(Ordering::Relaxed) {
+                for chunk in children.chunks(128) {
+                    if tx
+                        .send(Reply::Nodes(epoch, id, chunk.to_vec(), String::new()))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let _ = tx.send(Reply::Nodes(epoch, id, vec![], e));
+            }
+        });
+    }
+    fn tabs(&self) {
+        let t = self.c[TABS];
+        send(t, WM_SETREDRAW, 0, 0);
+        send(t, TCM_DELETEALLITEMS, 0, 0);
+        for (i, tab) in self.cfg.tabs.iter().enumerate() {
+            let mut name = label(&tab.path);
+            if name.chars().count() > 28 {
+                name = name.chars().take(26).collect();
+                name.push('…')
+            }
+            let mut s = wide(format!(
+                " {}{} ",
+                if tab.pin { "●  " } else { "" },
+                name.replace('&', "&&")
+            ));
+            let item = TCITEMW {
+                mask: TCIF_TEXT,
+                pszText: s.as_mut_ptr(),
+                ..Default::default()
+            };
+            send(t, TCM_INSERTITEMW, i, ptr(&item));
+        }
+        send(t, TCM_SETCURSEL, self.cfg.active, 0);
+        send(t, WM_SETREDRAW, 1, 0);
+        redraw(t);
+    }
+    fn navigate(&mut self) {
+        self.prompt = None;
+        self.arrange();
+        self.tabs();
+        self.cache = None;
+        self.delay = None;
+        let t = self.tab();
+        set(self.c[ADDR], &t.path);
+        set(self.c[QUERY], &t.query);
+        set(self.c[MODE], if t.recursive { "Subtree" } else { "Folder" });
+        set(
+            self.h,
+            format!(
+                "{}  —  Rivet{}",
+                label(&t.path),
+                if self.file.is_none() {
+                    "   ·   Temporary"
+                } else {
+                    ""
+                }
+            ),
+        );
+        unsafe {
+            EnableWindow(self.c[BACK], (!t.back.is_empty()) as _);
+            EnableWindow(self.c[NEXT], (!t.next.is_empty()) as _);
+        }
+        self.scan();
+        focus(self.c[LIST])
+    }
+    fn go(&mut self, p: PathBuf) {
+        self.tab_mut().go(p);
+        self.navigate()
+    }
+    fn count(&self, reset: bool) {
+        send(
+            self.c[LIST],
+            LVM_SETITEMCOUNT,
+            self.view.rows.len(),
+            if reset {
+                0
+            } else {
+                (LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL) as _
+            },
+        );
+        if reset {
+            redraw(self.c[LIST])
+        }
+    }
+    fn scan(&mut self) {
+        self.job = None;
+        self.delay = None;
+        self.indexed = false;
+        self.scanning = false;
+        self.start = Instant::now();
+        self.info = "Reading…".into();
+        select(self.c[LIST], -1, 0);
+        self.view.rows.clear();
+        self.count(true);
+        set(self.c[PREVIEW], "");
+        let t = self.tab();
+        let cache = if t.recursive && !t.query.trim().is_empty() {
+            None
+        } else {
+            self.cache.clone()
+        };
+        self.job = Some(search::start(
+            t.path.clone(),
+            t.query.clone(),
+            t.recursive,
+            self.layout.sort,
+            self.layout.desc,
+            cache,
+        ));
+        self.timer(20);
+        self.status()
+    }
+    fn status(&self) {
+        let indices = selected(self.c[LIST]);
+        let n = indices.len();
+        let sum = indices
+            .iter()
+            .filter_map(|&i| self.view.rows.get(i))
+            .fold(0u64, |n, r| n.saturating_add(r.size));
+        if self.layout.preview {
+            let s = indices
+                .first()
+                .and_then(|i| self.view.rows.get(*i))
+                .map(|r| {
+                    format!(
+                        "DETAILS\n\n{}\n\n{}\n{}\n\nModified\n{}\n\n{}\n\n{}",
+                        r.name,
+                        r.kind,
+                        r.cell(1),
+                        r.date,
+                        r.cloud,
+                        r.cell(5)
+                    )
+                })
+                .unwrap_or_else(|| "Select a file for details".into());
+            set(self.c[PREVIEW], s);
+        }
+        let info = if self.progress.is_empty() {
+            &self.info
+        } else {
+            &self.progress
+        };
+        set(
+            self.c[STATUS],
+            format!(
+                "{} shown   ·   {n} selected   ·   {}      |      {info}",
+                self.view.rows.len(),
+                search::bytes(sum)
+            ),
+        );
+    }
+    fn tick(&mut self) {
+        let now = Instant::now();
+        if self.delay.is_some_and(|v| v <= now) {
+            self.scan()
+        }
+        let mut dirty = self.selection;
+        self.selection = false;
+        while now.elapsed() < Duration::from_millis(7) {
+            let Some(msg) = self.job.as_ref().and_then(|j| j.rx.try_recv().ok()) else {
+                break;
+            };
+            dirty = true;
+            match msg {
+                Update::Indexed(rows) if !self.scanning => {
+                    self.indexed = true;
+                    self.view.rows.extend(rows);
+                    self.info = "Indexed matches • checking disk…".into();
+                    self.count(false)
+                }
+                Update::Indexed(_) => {}
+                Update::Index(ok) => {
+                    if !self.scanning {
+                        self.info = if ok {
+                            "Index checked • scanning disk…"
+                        } else {
+                            "Index unavailable • scanning disk…"
+                        }
+                        .into()
+                    }
+                }
+                Update::Progress(n) => self.info = format!("Disk scan • {n} checked…"),
+                Update::Batch(rows) => {
+                    if !self.scanning {
+                        self.scanning = true;
+                        if self.indexed {
+                            select(self.c[LIST], -1, 0);
+                            self.view.rows.clear();
+                            self.count(true)
+                        }
+                    }
+                    self.view.rows.extend(rows);
+                    self.count(false);
+                    self.info = format!("Scanning…   {} ms", self.start.elapsed().as_millis())
+                }
+                Update::Done(rows, cache, msg) => {
+                    let keep: HashSet<_> = self.files().into_iter().collect();
+                    select(self.c[LIST], -1, 0);
+                    self.view.rows = rows;
+                    if cache.is_some() {
+                        self.cache = cache
+                    }
+                    self.count(true);
+                    if !keep.is_empty() {
+                        for (i, r) in self.view.rows.iter().enumerate() {
+                            if keep.contains(&r.path) {
+                                select(self.c[LIST], i as _, LVIS_SELECTED)
+                            }
+                        }
+                    }
+                    self.info = format!(
+                        "{}{}   ·   {} ms",
+                        if self.indexed && self.scanning {
+                            "Index + "
+                        } else {
+                            ""
+                        },
+                        msg,
+                        self.start.elapsed().as_millis()
+                    );
+                    self.job = None;
+                    break;
+                }
+            }
+        }
+        while now.elapsed() < Duration::from_millis(10) {
+            let Ok(msg) = self.rx.try_recv() else { break };
+            dirty = true;
+            match msg {
+                Reply::Nodes(epoch, id, paths, err) => {
+                    if epoch == self.epoch {
+                        if !err.is_empty() {
+                            self.info = err
+                        }
+                        for p in paths {
+                            let name = label(&p);
+                            self.node(id, p, name);
+                        }
+                    }
+                }
+                Reply::Icons(icons) => unsafe {
+                    let size = self.px(16);
+                    let list = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, 2, 0);
+                    for icon in icons {
+                        ImageList_ReplaceIcon(list, -1, icon as _);
+                        DestroyIcon(icon as _);
+                    }
+                    send(self.c[LIST], LVM_SETIMAGELIST, LVSIL_SMALL as _, list as _);
+                    redraw(self.c[LIST]);
+                },
+                Reply::Progress(n) => {
+                    self.progress = format!("{n} items processed  ·  Esc to stop")
+                }
+                Reply::Finished(result, seq, refresh) => {
+                    self.op = None;
+                    self.progress.clear();
+                    if refresh {
+                        self.cache = None;
+                        self.scan()
+                    }
+                    match result {
+                        Ok(()) => {
+                            if seq != 0 {
+                                clipboard::clear_cut(self.h, seq)
+                            }
+                        }
+                        Err(e) => error(self.h, e),
+                    }
+                }
+            }
+        }
+        if dirty {
+            self.status()
+        }
+        self.timer(
+            if self.job.is_some() || self.delay.is_some() || self.op.is_some() {
+                20
+            } else {
+                160
+            },
+        )
+    }
+    fn files(&self) -> Vec<PathBuf> {
+        selected(self.c[LIST])
+            .into_iter()
+            .filter_map(|i| self.view.rows.get(i).map(|r| r.path.clone()))
+            .collect()
+    }
+    fn operation(&mut self, files: Vec<PathBuf>, a: Action, seq: u32) {
+        if files.is_empty() {
+            return;
+        }
+        if self.op.is_some() {
+            error(self.h, "An operation is already running in this window.");
+            return;
+        }
+        let refresh = !matches!(a, Action::Open | Action::Properties | Action::With);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.op = Some(stop.clone());
+        let tx = self.tx.clone();
+        let hwnd = self.h as usize;
+        self.progress = format!("Working on {} item(s)…", files.len());
+        self.status();
+        self.timer(20);
+        std::thread::spawn(move || {
+            let result = ops::run(hwnd, files, a, stop, |i| {
+                if i == 1 || i % 16 == 0 {
+                    let _ = tx.send(Reply::Progress(i));
+                }
+            });
+            let _ = tx.send(Reply::Finished(result, seq, refresh));
+        });
+    }
+    fn transfer(&mut self, files: Vec<PathBuf>, dest: PathBuf, cut: bool, seq: u32) {
+        if files.is_empty() {
+            return;
+        }
+        if files.iter().any(|f| dest.starts_with(f)) {
+            error(self.h, "Choose a destination outside the source folder.");
+            return;
+        }
+        self.operation(
+            files,
+            if cut {
+                Action::Move(dest)
+            } else {
+                Action::Copy(dest)
+            },
+            if cut { seq } else { 0 },
+        )
+    }
+    fn prompt(&mut self, new: bool) {
+        let files = if new {
+            vec![self.tab().path.clone()]
+        } else {
+            self.files()
+        };
+        if files.is_empty() {
+            return;
+        }
+        let name = if new {
+            "New folder".into()
+        } else if files.len() == 1 {
+            label(&files[0])
+        } else {
+            if message(
+                self.h,
+                &format!(
+                    "Rename {} items in list order?\nEnter a base name in the address field. Rivet adds 001, 002, … and keeps file extensions. A conflict stops the batch. Earlier changes remain.",
+                    files.len()
+                ),
+                MB_OKCANCEL | MB_ICONINFORMATION,
+            ) != IDOK
+            {
+                return;
+            }
+            "Base name".into()
+        };
+        self.prompt = Some((new, files));
+        self.arrange();
+        set(self.c[ADDR], name);
+        edit(self.c[ADDR]);
+    }
+    fn finish_prompt(&mut self, apply: bool) {
+        let text = read(self.c[ADDR]);
+        if let Some((new, files)) = self.prompt.take() {
+            self.arrange();
+            set(self.c[ADDR], &self.tab().path);
+            focus(self.c[LIST]);
+            if apply {
+                let name = text.to_string_lossy().into_owned();
+                self.operation(
+                    files,
+                    if new {
+                        Action::New(name)
+                    } else {
+                        Action::Rename(name)
+                    },
+                    0,
+                )
+            }
+        } else if apply {
+            let p = PathBuf::from(text);
+            if p.as_os_str().is_empty() {
+                return;
+            }
+            let p = if p.is_absolute() {
+                p
+            } else {
+                self.tab().path.join(p)
+            };
+            match std::path::absolute(&p) {
+                Ok(p) => self.go(p),
+                Err(e) => error(self.h, e),
+            }
+        }
+    }
+
+    fn menu(&mut self, which: usize) {
+        unsafe {
+            let p = pos();
+            let mut items: Vec<(usize, String, bool)> = vec![];
+            let mut add = |id, title: &str, check| items.push((id, title.into(), check));
+            match which {
+                ITEMS => {
+                    for (id, s) in [
+                        (OPEN, "Open\tEnter"),
+                        (NEWTAB, "Open folder in new tab"),
+                        (WITH, "Open with…"),
+                        (0, ""),
+                        (CUT, "Cut\tCtrl+X"),
+                        (COPY, "Copy\tCtrl+C"),
+                        (PASTE, "Paste here\tCtrl+V"),
+                        (PATH, "Copy path\tCtrl+Shift+C"),
+                        (0, ""),
+                        (MKDIR, "New folder\tCtrl+Shift+N"),
+                        (RENAME, "Rename selection…\tF2"),
+                        (DELETE, "Delete…\tDel"),
+                        (PROP, "Properties\tAlt+Enter"),
+                    ] {
+                        add(id, s, false)
+                    }
+                }
+                TABMENU => {
+                    let i = hit(self.c[TABS], p);
+                    if i >= 0 && i as usize != self.cfg.active {
+                        self.switch(i as _)
+                    }
+                    add(PIN, "Pin tab", self.tab().pin);
+                    add(DUP, "Duplicate tab", false);
+                    add(CLOSE, "Close tab\tCtrl+W", false);
+                    add(REOPEN, "Reopen tab\tCtrl+Shift+T", false);
+                }
+                FAV => {
+                    add(
+                        STAR,
+                        "Favourite this folder",
+                        self.cfg
+                            .favourites
+                            .iter()
+                            .any(|f| f.path == self.tab().path),
+                    );
+                    for (i, t) in self.cfg.favourites.iter().enumerate() {
+                        add(
+                            BOOKMARK + i,
+                            &t.path.display().to_string().replace('&', "&&"),
+                            false,
+                        )
+                    }
+                }
+                _ => {
+                    add(NEW, "New window\tCtrl+N", false);
+                    add(ADD, "New tab\tCtrl+T", false);
+                    add(DUP, "Duplicate tab", false);
+                    add(PIN, "Pin tab", self.tab().pin);
+                    add(REOPEN, "Reopen closed tab\tCtrl+Shift+T", false);
+                    add(0, "", false);
+                    add(MKDIR, "New folder\tCtrl+Shift+N", false);
+                    add(PANE, "Details preview\tAlt+P", self.layout.preview);
+                    add(
+                        THEME,
+                        [
+                            "Appearance • System",
+                            "Appearance • Light",
+                            "Appearance • Dark",
+                        ][self.cfg.theme.min(2) as usize],
+                        false,
+                    );
+                    add(0, "", false);
+                    for i in 1..6 {
+                        add(
+                            COL + i,
+                            TITLES[i],
+                            send(self.c[LIST], LVM_GETCOLUMNWIDTH, i, 0) > 0,
+                        )
+                    }
+                    if self.file.is_some() {
+                        add(0, "", false);
+                        add(DEFAULT, "Save as Default Layout", false);
+                        add(LOCK, "Lock default layout", self.cfg.locked);
+                        add(SESSION, "Restore last tabs", self.cfg.restore);
+                    }
+                    add(0, "", false);
+                    add(HELP, "Search and shortcuts\tF1", false);
+                    add(EXIT, "Close window\tAlt+F4", false);
+                }
+            }
+            let menu = CreatePopupMenu();
+            for (id, s, checked) in items {
+                AppendMenuW(
+                    menu,
+                    if id == 0 {
+                        MF_SEPARATOR
+                    } else if checked {
+                        MF_CHECKED
+                    } else {
+                        MF_STRING
+                    },
+                    id,
+                    wide(s).as_ptr(),
+                );
+            }
+            let chosen = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                p.x,
+                p.y,
+                0,
+                self.h,
+                null(),
+            );
+            DestroyMenu(menu);
+            if chosen > 0 {
+                push(self.h, Event::Cmd(chosen as _))
+            }
+        }
+    }
+    fn switch(&mut self, i: usize) {
+        if i < self.cfg.tabs.len() {
+            self.cfg.active = i;
+            self.navigate()
+        }
+    }
+    fn add(&mut self, t: Tab) {
+        self.cfg.tabs.push(t);
+        self.switch(self.cfg.tabs.len() - 1)
+    }
+    fn command(&mut self, id: usize) {
+        let h = self.h;
+        let i = self.cfg.active;
+        let p = self.tab().path.clone();
+        let files = || self.files();
+        match id {
+            ADD => self.add(Tab::new(p)),
+            DUP => {
+                let mut t = self.tab().clone();
+                t.pin = false;
+                self.add(t)
+            }
+            PIN => {
+                self.tab_mut().pin = !self.tab().pin;
+                self.tabs()
+            }
+            CLOSE => {
+                if self.tab().pin {
+                    self.info = "Pinned tab • unpin to close".into();
+                    self.status()
+                } else if self.cfg.tabs.len() == 1 {
+                    push(h, Event::Close)
+                } else {
+                    self.closed.push(self.cfg.tabs.remove(i));
+                    if self.closed.len() > 24 {
+                        self.closed.remove(0);
+                    }
+                    self.switch(i.min(self.cfg.tabs.len() - 1))
+                }
+            }
+            REOPEN => {
+                if let Some(t) = self.closed.pop() {
+                    self.add(t)
+                }
+            }
+            EXIT => push(h, Event::Close),
+            UP => {
+                if let Some(parent) = p.parent() {
+                    self.go(parent.into())
+                }
+            }
+            BACK | NEXT => {
+                self.tab_mut().history(id == NEXT);
+                self.navigate()
+            }
+            REFRESH => {
+                self.roots();
+                self.navigate()
+            }
+            MODE => {
+                self.tab_mut().recursive = !self.tab().recursive;
+                set(
+                    self.c[MODE],
+                    if self.tab().recursive {
+                        "Subtree"
+                    } else {
+                        "Folder"
+                    },
+                );
+                self.scan();
+                edit(self.c[QUERY])
+            }
+            STAR => {
+                if let Some(i) = self.cfg.favourites.iter().position(|t| t.path == p) {
+                    self.cfg.favourites.remove(i);
+                } else {
+                    self.cfg.favourites.push(Tab::new(p))
+                }
+                self.roots();
+            }
+            MENU | ITEMS | FAV | TABMENU => self.menu(id),
+            DEFAULT => {
+                if (!self.cfg.locked
+                    || message(
+                        h,
+                        "Replace the locked layout and its default tabs?",
+                        MB_YESNO | MB_DEFBUTTON2,
+                    ) == IDYES)
+                    && self.save(true)
+                {
+                    self.info = "Default layout and tabs saved".into();
+                    self.status()
+                }
+            }
+            LOCK => {
+                if !self.cfg.locked && self.cfg.defaults.is_empty() && !self.save(true) {
+                    return;
+                }
+                self.cfg.locked = !self.cfg.locked;
+                self.save(false);
+            }
+            SESSION => {
+                self.cfg.restore = !self.cfg.restore;
+                self.save(false);
+            }
+            THEME => {
+                self.cfg.theme = (self.cfg.theme + 1) % 3;
+                self.palette();
+                self.colors()
+            }
+            PANE => {
+                self.layout.preview = !self.layout.preview;
+                self.arrange();
+                self.status()
+            }
+            ALL => select(self.c[LIST], -1, LVIS_SELECTED),
+            COPY | CUT | PATH => {
+                let f = files();
+                if !f.is_empty() {
+                    match clipboard::set(h, &f, id == CUT, id == PATH) {
+                        Err(e) => error(h, e),
+                        Ok(()) => {
+                            self.info = format!(
+                                "{} {} item(s)",
+                                if id == CUT { "Cut" } else { "Copied" },
+                                f.len()
+                            );
+                            self.status()
+                        }
+                    }
+                }
+            }
+            PASTE => match clipboard::get(h) {
+                Ok((f, c, s)) => self.transfer(f, p, c, s),
+                Err(e) => error(h, e),
+            },
+            RENAME | MKDIR => self.prompt(id == MKDIR),
+            APPLY | CANCEL => self.finish_prompt(id == APPLY),
+            DELETE => {
+                let f = files();
+                if !f.is_empty()
+                    && message(
+                        h,
+                        &format!(
+                            "Delete {} selected item(s) via Windows?\n\nWindows may permanently delete items on network shares or volumes without a Recycle Bin. Cloud deletions can sync to other devices.",
+                            f.len()
+                        ),
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                    ) == IDYES
+                {
+                    self.operation(f, Action::Recycle, 0)
+                }
+            }
+            OPEN | NEWTAB => {
+                if let Some(r) = selected(self.c[LIST])
+                    .first()
+                    .and_then(|&i| self.view.rows.get(i))
+                {
+                    if r.dir {
+                        let path = r.path.clone();
+                        if id == NEWTAB {
+                            self.add(Tab::new(path))
+                        } else {
+                            self.go(path)
+                        }
+                    } else if id == OPEN {
+                        self.operation(vec![r.path.clone()], Action::Open, 0)
+                    }
+                }
+            }
+            PROP | WITH => self.operation(
+                files(),
+                if id == PROP {
+                    Action::Properties
+                } else {
+                    Action::With
+                },
+                0,
+            ),
+            HELP => {
+                message(
+                    h,
+                    "Ctrl+L   Address       Ctrl+F   Search       Ctrl+E   Folder / Subtree\nCtrl+T   New tab       Ctrl+Shift+T   Reopen       Ctrl+N   Window\nRight-click a tab to pin or duplicate. Drag tabs to reorder.\nDrag files to a tab or Rivet list to copy. Hold Shift to move.\nCtrl+Shift+C   Copy path       Ctrl+Shift+N   New folder\nF2   Rename selection       Alt+P   File details       F5   Refresh\n\nSearch by partial name or wildcard. Combine with\next:jpg   size>1mb   size<5gb   after:2025-01-01   before:2026-01-01\nSubtree checks disk as well as indexed hints. Links are skipped.\ncontent:word   Windows index only, including subfolders.\nEsc stops a scan or clears a filter. Use Windows’ Cancel for Shell operations.",
+                    MB_ICONINFORMATION,
+                );
+            }
+            _ if (SORT..SORT + 6).contains(&id) => {
+                self.layout.desc = self.layout.sort == id - SORT && !self.layout.desc;
+                self.layout.sort = id - SORT;
+                self.scan()
+            }
+            _ if (COL + 1..COL + 6).contains(&id) => {
+                let n = id - COL;
+                let width = if send(self.c[LIST], LVM_GETCOLUMNWIDTH, n, 0) > 0 {
+                    0
+                } else {
+                    self.px(Layout::default().columns[n])
+                };
+                send(self.c[LIST], LVM_SETCOLUMNWIDTH, n, width as _);
+            }
+            _ if id >= BOOKMARK => {
+                if let Some(t) = self.cfg.favourites.get(id - BOOKMARK) {
+                    self.go(t.path.clone())
+                }
+            }
+            _ => {}
+        }
+    }
+    fn keys(&mut self, m: &MSG) -> bool {
+        let k = m.wParam as u16;
+        let ctrl = key(VK_CONTROL);
+        let alt = key(VK_MENU);
+        let shift = key(VK_SHIFT);
+        let editbox = m.hwnd == self.c[ADDR] || m.hwnd == self.c[QUERY];
+        let id = match k {
+            VK_ESCAPE => {
+                if self.prompt.is_some() {
+                    self.finish_prompt(false)
+                } else if let Some(s) = &self.op {
+                    s.store(true, Ordering::Relaxed);
+                    self.progress =
+                        "Stop requested • use Cancel in any Windows progress dialog".into();
+                    self.status()
+                } else if self.job.take().is_some() || self.delay.is_some() {
+                    self.delay = None;
+                    self.info = "Stopped • partial results".into();
+                    self.status()
+                } else if !self.tab().query.is_empty() {
+                    set(self.c[QUERY], "");
+                    focus(self.c[LIST])
+                } else {
+                    set(self.c[ADDR], &self.tab().path);
+                    focus(self.c[LIST])
+                }
+                return true;
+            }
+            VK_F1 => HELP,
+            VK_F5 => REFRESH,
+            VK_F2 if !editbox => RENAME,
+            VK_F10 if shift => ITEMS,
+            VK_APPS => ITEMS,
+            VK_L if ctrl => {
+                edit(self.c[ADDR]);
+                return true;
+            }
+            VK_F if ctrl => {
+                edit(self.c[QUERY]);
+                return true;
+            }
+            VK_E if ctrl => MODE,
+            VK_T if ctrl && shift => REOPEN,
+            VK_T if ctrl => ADD,
+            VK_W if ctrl => CLOSE,
+            VK_N if ctrl && shift => MKDIR,
+            VK_N if ctrl => NEW,
+            VK_TAB if ctrl => {
+                let len = self.cfg.tabs.len();
+                self.switch((self.cfg.active + if shift { len - 1 } else { 1 }) % len);
+                return true;
+            }
+            VK_TAB => {
+                let order = [LIST, TREE, ADDR, QUERY];
+                let i = order.iter().position(|&x| self.c[x] == m.hwnd).unwrap_or(0);
+                focus(self.c[order[(i + if shift { 3 } else { 1 }) % 4]]);
+                return true;
+            }
+            VK_P if alt => PANE,
+            VK_LEFT if alt => BACK,
+            VK_RIGHT if alt => NEXT,
+            VK_UP if alt => UP,
+            VK_RETURN if m.hwnd == self.c[ADDR] => APPLY,
+            VK_RETURN if m.hwnd == self.c[QUERY] => {
+                focus(self.c[LIST]);
+                return true;
+            }
+            VK_A if ctrl && editbox => {
+                edit(m.hwnd);
+                return true;
+            }
+            _ if editbox => return false,
+            VK_RETURN if alt => PROP,
+            VK_RETURN if m.hwnd == self.c[LIST] => OPEN,
+            VK_BACK => UP,
+            VK_A if ctrl => ALL,
+            VK_C if ctrl && shift => PATH,
+            VK_C if ctrl => COPY,
+            VK_V if ctrl => PASTE,
+            VK_X if ctrl => CUT,
+            VK_DELETE if m.hwnd == self.c[LIST] => DELETE,
+            _ => return false,
+        };
+        push(self.h, Event::Cmd(id));
+        true
+    }
+    fn event(&mut self, e: Event) {
+        unsafe {
+            match e {
+                Event::Cmd(id) => self.command(id),
+                Event::Layout => self.arrange(),
+                Event::Tick => self.tick(),
+                Event::Select => {
+                    self.selection = true;
+                    self.timer(20)
+                }
+                Event::Dpi(r) => {
+                    let l = self.capture();
+                    self.dpi = GetDpiForWindow(self.h).max(96) as _;
+                    self.set_font();
+                    for (i, v) in l.columns.iter().enumerate() {
+                        send(self.c[LIST], LVM_SETCOLUMNWIDTH, i, self.px(*v) as _);
+                    }
+                    SetWindowPos(
+                        self.h,
+                        null_mut(),
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    self.arrange()
+                }
+                Event::ChangeTheme => {
+                    if self.cfg.theme == 0 {
+                        self.palette();
+                        self.colors()
+                    }
+                }
+                Event::Query => {
+                    let s = read(self.c[QUERY]).to_string_lossy().into_owned();
+                    if s != self.tab().query {
+                        self.tab_mut().query = s;
+                        self.job = None;
+                        self.delay = Some(
+                            Instant::now()
+                                + Duration::from_millis(if self.tab().recursive {
+                                    115
+                                } else {
+                                    40
+                                }),
+                        );
+                        self.timer(20)
+                    }
+                }
+                Event::Tab(i) => {
+                    if i != self.cfg.active {
+                        self.switch(i)
+                    }
+                }
+                Event::Go(i) => {
+                    if let Some(p) = self.tree.get(i) {
+                        self.go(p.clone())
+                    }
+                }
+                Event::Expand(i, id) => self.expand(i, id),
+                Event::Down(x) => {
+                    if (self.dip(x) - self.layout.tree).abs() < 7 {
+                        self.split = true;
+                        SetCapture(self.h);
+                    }
+                }
+                Event::Motion(x) => {
+                    if self.split {
+                        self.layout.tree = self
+                            .dip(x)
+                            .clamp(100, (self.dip(rect(self.h).right) / 2).max(100));
+                        self.arrange()
+                    } else if !self.drag.is_empty() {
+                        SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                        set(
+                            self.c[STATUS],
+                            if key(VK_SHIFT) {
+                                "Move to tab or window"
+                            } else {
+                                "Copy to tab or window   ·   Hold Shift to move"
+                            },
+                        )
+                    }
+                }
+                Event::Drag => {
+                    self.drag = self.files();
+                    if !self.drag.is_empty() {
+                        SetCapture(self.h);
+                    }
+                }
+                Event::Drop(f) => {
+                    let i = hit(self.c[TABS], pos());
+                    let dest = self
+                        .cfg
+                        .tabs
+                        .get(i as usize)
+                        .unwrap_or(self.tab())
+                        .path
+                        .clone();
+                    self.transfer(f, dest, false, 0)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        unsafe {
+            self.tree_stop.store(true, Ordering::Relaxed);
+            SetWindowLongPtrW(self.h, GWLP_USERDATA, 0);
+            DestroyWindow(self.h);
+            DeleteObject(self.font);
+            DeleteObject(self.view.bg);
+            DeleteObject(self.view.field);
+        }
+    }
+}
+
+fn release(apps: &mut [App], i: usize) {
+    unsafe {
+        ReleaseCapture();
+        apps[i].split = false;
+        let pt = pos();
+        if let Some(from) = apps[i].moving.take() {
+            let to = hit(apps[i].c[TABS], pt) as usize;
+            let a = &mut apps[i];
+            if from < a.cfg.tabs.len() && to < a.cfg.tabs.len() && from != to {
+                let t = a.cfg.tabs.remove(from);
+                a.cfg.tabs.insert(to, t);
+                a.switch(to)
+            }
+        }
+        let files = std::mem::take(&mut apps[i].drag);
+        if files.is_empty() {
+            return;
+        }
+        apps[i].status();
+        let over = WindowFromPoint(pt);
+        let dest = apps.iter().find_map(|a| {
+            if over == a.c[LIST] {
+                Some(a.tab().path.clone())
+            } else if over == a.c[TABS] {
+                a.cfg
+                    .tabs
+                    .get(hit(over, pt) as usize)
+                    .map(|t| t.path.clone())
+            } else {
+                None
+            }
+        });
+        if let Some(d) = dest {
+            let cut = key(VK_SHIFT) && !key(VK_CONTROL);
+            if message(
+                apps[i].h,
+                &format!(
+                    "{} {} item(s) to\n{}?",
+                    if cut { "Move" } else { "Copy" },
+                    files.len(),
+                    d.display()
+                ),
+                MB_OKCANCEL | MB_ICONQUESTION,
+            ) == IDOK
+            {
+                apps[i].transfer(files, d, cut, 0)
+            }
+        }
+    }
+}
+pub fn run() {
+    unsafe {
+        let _ole = windows::Win32::System::Ole::OleInitialize(None);
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _,
+            dwICC: ICC_WIN95_CLASSES,
+        });
+        let module = GetModuleHandleW(null());
+        let icon = LoadIconW(module, 101 as _);
+        let wc = WNDCLASSW {
+            lpszClassName: CLASS,
+            lpfnWndProc: Some(proc),
+            hInstance: module,
+            hIcon: icon,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            ..Default::default()
+        };
+        if RegisterClassW(&wc) == 0 {
+            error(null_mut(), std::io::Error::last_os_error());
+            return;
+        }
+        let mut portable = false;
+        let mut arg = None;
+        for s in std::env::args_os().skip(1) {
+            if s == "--portable" {
+                portable = true
+            } else if let Ok(p) = std::path::absolute(s) {
+                arg = Some(p)
+            }
+        }
+        let path = settings(portable);
+        let mut handle = path.to_string_lossy().to_lowercase().replace('\\', "/");
+        handle.insert_str(0, "Local\\Rivet-");
+        let mutex =
+            windows_sys::Win32::System::Threading::CreateMutexW(null(), 0, wide(handle).as_ptr());
+        let secondary = !mutex.is_null() && GetLastError() == ERROR_ALREADY_EXISTS;
+        let (mut cfg, file) = match Config::read(&path) {
+            Ok(c) => (c, Some(path)),
+            Err(e) => {
+                error(
+                    null_mut(),
+                    format!(
+                        "Could not read settings. Starting without saving to protect your layout.\n{e}"
+                    ),
+                );
+                (Config::default(), None)
+            }
+        };
+        if secondary {
+            cfg.tabs = vec![Tab::new(arg.unwrap_or_else(home))];
+            cfg.active = 0
+        } else if let Some(p) = arg {
+            cfg.tabs = vec![Tab::new(p)];
+            cfg.active = 0
+        }
+        let mut apps = vec![App::create(
+            cfg,
+            if secondary { None } else { file },
+            secondary,
+        )];
+        let mut msg = MSG::default();
+        while !apps.is_empty() && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            let host = GetAncestor(msg.hwnd, GA_ROOT);
+            let mut handled = false;
+            if let Some(a) = apps.iter_mut().find(|a| a.h == host) {
+                if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                    handled = a.keys(&msg)
+                }
+                if msg.hwnd == a.c[TABS] && msg.message == WM_LBUTTONDOWN {
+                    let idx = hit(a.c[TABS], msg.pt);
+                    if idx >= 0 {
+                        a.moving = Some(idx as usize);
+                        a.switch(idx as _);
+                        SetCapture(a.h);
+                        handled = true
+                    }
+                }
+                if msg.message == WM_MBUTTONUP && msg.hwnd == a.c[TABS] {
+                    let idx = hit(a.c[TABS], msg.pt);
+                    if idx >= 0 {
+                        a.switch(idx as _);
+                        a.command(CLOSE);
+                        handled = true
+                    }
+                }
+            }
+            if !handled {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            while let Some((h, e)) = QUEUE.with_borrow_mut(|q| q.pop_front()) {
+                let Some(i) = apps.iter().position(|a| a.h == h) else {
+                    continue;
+                };
+                match e {
+                    Event::Close => {
+                        if apps[i].op.is_some() {
+                            error(h, "Finish or cancel the running operation first.");
+                            continue;
+                        }
+                        if apps[i].save(false)
+                            || message(h, "Close without saving changes?", MB_YESNO | MB_DEFBUTTON2)
+                                == IDYES
+                        {
+                            apps.remove(i);
+                        }
+                    }
+                    Event::Cmd(NEW) => {
+                        let a = &apps[i];
+                        let mut c = a.cfg.clone();
+                        c.tabs = vec![Tab::new(a.tab().path.clone())];
+                        c.active = 0;
+                        c.layout = a.capture();
+                        apps.push(App::create(c, None, true))
+                    }
+                    Event::Release => release(&mut apps, i),
+                    _ => apps[i].event(e),
+                }
+            }
+        }
+        if !mutex.is_null() {
+            CloseHandle(mutex);
+        }
+        if _ole.is_ok() {
+            windows::Win32::System::Ole::OleUninitialize()
+        }
+    }
+}
+
