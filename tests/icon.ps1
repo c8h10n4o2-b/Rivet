@@ -24,6 +24,9 @@ public static class RivetIcon {
         Marshal.Copy(LockResource(LoadResource(mod,res)),data,0,data.Length);
         return data;
     }
+    public static string Manifest(IntPtr mod) {
+        return System.Text.Encoding.UTF8.GetString(Read(mod,1,24)).TrimEnd('\0');
+    }
     public static void Check(IntPtr mod,int[] sizes) {
         byte[] group=Read(mod,101,14);
         if(BitConverter.ToUInt16(group,4)!=sizes.Length) throw new Exception("Wrong icon count");
@@ -65,6 +68,33 @@ public static class RivetIcon {
 $module=[RivetIcon]::LoadLibraryEx((Resolve-Path -LiteralPath $Exe).Path,0,34)
 if(!$module.ToInt64()){throw 'Cannot load EXE resources'}
 try{
+    # Validate the same embedded data shown by Windows Explorer's Details tab.
+    $cargo=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\Cargo.toml')
+    if($cargo -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"'){throw 'Cannot identify release version'}
+    $product=$Matches[1]
+    $file="$product.0"
+    $v=(Get-Item -LiteralPath $Exe).VersionInfo
+    $expected=@{
+        FileDescription='Rivet File Manager'
+        FileVersion=$file
+        ProductName='Rivet'
+        ProductVersion=$product
+        CompanyName='Project Rivet'
+        InternalName='Rivet'
+        OriginalFilename='Rivet.exe'
+        LegalCopyright="Copyright $([char]0xa9) 2026 Project Rivet"
+    }
+    foreach($field in $expected.Keys){
+        if($v.$field -cne $expected[$field]){throw "Incorrect $field in Windows file properties"}
+    }
+    $fixedFile=$v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart -join '.'
+    $fixedProduct=$v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart,$v.ProductPrivatePart -join '.'
+    [xml]$manifest=[RivetIcon]::Manifest($module)
+    if($fixedFile -ne $file -or $fixedProduct -ne $file -or $manifest.assembly.assemblyIdentity.version -ne $file){
+        throw "Version mismatch in executable or manifest, expected $file"
+    }
+    if(!$v.Language -or $v.IsPreRelease -or $v.IsDebug){throw 'Expected a localised release build'}
+    "Verified $($v.FileDescription) $product, file and manifest $file, $($v.Language)."
     [RivetIcon]::Check($module,$sizes)
     $width=($sizes | Measure-Object -Sum).Sum+24*($sizes.Length+1)
     $bitmap=[Drawing.Bitmap]::new($width,560,[Drawing.Imaging.PixelFormat]::Format32bppRgb)

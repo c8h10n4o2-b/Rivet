@@ -133,18 +133,69 @@ fn icon() -> Vec<u8> {
     b.extend(pixels);
     b
 }
+// English (Australia), Unicode. The numeric fields and the manifest use
+// four 16-bit components. ProductVersion retains Cargo's release string.
+fn version_resource(version: &str) -> String {
+    let numbers = version.replace('.', ",");
+    let product = env!("CARGO_PKG_VERSION");
+    format!(
+        r#"
+LANGUAGE 9, 3
+1 VERSIONINFO
+ FILEVERSION {numbers}
+ PRODUCTVERSION {numbers}
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "0C0904B0"
+        BEGIN
+            VALUE "CompanyName", "Project Rivet\0"
+            VALUE "FileDescription", "Rivet File Manager\0"
+            VALUE "FileVersion", "{version}\0"
+            VALUE "InternalName", "Rivet\0"
+            VALUE "LegalCopyright", L"Copyright \x00A9 2026 Project Rivet\0"
+            VALUE "OriginalFilename", "Rivet.exe\0"
+            VALUE "ProductName", "Rivet\0"
+            VALUE "ProductVersion", "{product}\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0C09, 1200
+    END
+END
+"#
+    )
+}
 fn main() {
-    println!("cargo:rerun-if-changed=rivet.manifest");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=rivet.manifest.in");
     println!("cargo:rerun-if-changed=preferences.rc");
     println!("cargo:rerun-if-changed=src/preview_types.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("rivet.ico"), icon()).unwrap();
-    fs::copy("rivet.manifest", out.join("rivet.manifest")).unwrap();
+    let version = format!(
+        "{}.{}.{}.0",
+        env!("CARGO_PKG_VERSION_MAJOR").parse::<u16>().unwrap(),
+        env!("CARGO_PKG_VERSION_MINOR").parse::<u16>().unwrap(),
+        env!("CARGO_PKG_VERSION_PATCH").parse::<u16>().unwrap()
+    );
+    fs::write(
+        out.join("rivet.manifest"),
+        include_str!("rivet.manifest.in").replace("@FILE_VERSION@", &version),
+    )
+    .unwrap();
     fs::write(
         out.join("rivet.rc"),
         format!(
-            "1 24 \"rivet.manifest\"\n101 ICON \"rivet.ico\"\n{}",
-            include_str!("preferences.rc").replace("// PREVIEW_EXTENSIONS", &preview_controls())
+            "1 24 \"rivet.manifest\"\n101 ICON \"rivet.ico\"\n{}\n{}",
+            include_str!("preferences.rc").replace("// PREVIEW_EXTENSIONS", &preview_controls()),
+            version_resource(&version)
         ),
     )
     .unwrap();
