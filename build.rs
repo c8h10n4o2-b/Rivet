@@ -1,36 +1,75 @@
 use std::{env, fs, path::PathBuf, process::Command};
+
+// 256 is encoded as zero in an ICO directory entry. Include common fractional
+// DPI sizes so the title bar doesn't need a resampled 32px icon.
+const SIZES: [u32; 10] = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+
+fn sample(x: f64, y: f64) -> Option<[u32; 3]> {
+    let hex = y.abs().max(0.866 * x.abs() + 0.5 * y.abs());
+    if hex > 0.85 {
+        return None;
+    }
+    let r = x.hypot(y);
+    // DIB rows run bottom-up, and the byte order is BGR.
+    Some(if (r > 0.47 && r < 0.70) || r < 0.29 {
+        if y > x {
+            [126, 201, 238]
+        } else {
+            [54, 136, 187]
+        }
+    } else {
+        [61, 58, 55]
+    })
+}
+
+fn pixel(i: u32, j: u32, n: u32) -> [u8; 4] {
+    const GRID: u32 = 8;
+    let coord = |k: u32| (2 * k + 1) as f64 / (GRID * n) as f64 - 1.;
+    let mut sum = [0u32; 3];
+    let mut covered = 0;
+    for dy in 0..GRID {
+        for dx in 0..GRID {
+            if let Some(bgr) = sample(coord(i * GRID + dx), coord(j * GRID + dy)) {
+                for (s, value) in sum.iter_mut().zip(bgr) {
+                    *s += value;
+                }
+                covered += 1;
+            }
+        }
+    }
+    if covered == 0 {
+        return [0; 4];
+    }
+    // Straight alpha: never mix transparent black into edge colours.
+    let [b, g, r] = sum.map(|v| ((v + covered / 2) / covered) as u8);
+    let alpha = (covered * 255 + GRID * GRID / 2) / (GRID * GRID);
+    [b, g, r, alpha as u8]
+}
+
 fn icon() -> Vec<u8> {
-    let mut b = vec![0, 0, 1, 0, 4, 0];
+    let mut b = vec![0, 0, 1, 0, SIZES.len() as u8, 0];
+    let directory = 6 + 16 * SIZES.len() as u32;
     let mut pixels = vec![];
-    for n in [16u32, 32, 48, 128] {
-        let len = 40 + n * n * 4 + n * n.div_ceil(32) * 4;
+    for n in SIZES {
+        let stride = n.div_ceil(32) * 4;
+        let mut mask = vec![0u8; (n * stride) as usize];
+        let len = 40 + n * n * 4 + n * stride;
         b.extend([n as u8, n as u8, 0, 0, 1, 0, 32, 0]);
         b.extend(len.to_le_bytes());
-        b.extend((70 + pixels.len() as u32).to_le_bytes());
+        b.extend((directory + pixels.len() as u32).to_le_bytes());
         for v in [40, n, 2 * n, 0x200001, 0, 0, 0, 0, 0, 0] {
             pixels.extend(v.to_le_bytes())
         }
         for j in 0..n {
             for i in 0..n {
-                let x = (i as f32 + 0.5) * 2. / n as f32 - 1.;
-                let y = (j as f32 + 0.5) * 2. / n as f32 - 1.;
-                let r = x.hypot(y);
-                let hex = y.abs().max(0.866 * x.abs() + 0.5 * y.abs());
-                let brass = if y > x {
-                    [126, 201, 238, 255]
-                } else {
-                    [54, 136, 187, 255]
-                };
-                pixels.extend(if hex > 0.85 {
-                    [0, 0, 0, 0]
-                } else if hex > 0.74 || (r < 0.53 && r > 0.39) || r < 0.22 {
-                    brass
-                } else {
-                    [30, 26, 23, 255]
-                });
+                let bgra = pixel(i, j, n);
+                if bgra[3] == 0 {
+                    mask[(j * stride + i / 8) as usize] |= 0x80 >> (i % 8);
+                }
+                pixels.extend(bgra);
             }
         }
-        pixels.resize(pixels.len() + (n * n.div_ceil(32) * 4) as usize, 0);
+        pixels.extend(mask);
     }
     b.extend(pixels);
     b

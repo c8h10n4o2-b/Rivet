@@ -35,6 +35,7 @@ use windows_sys::{
     core::w,
 };
 const TITLES: [&str; 6] = ["Name", "Size", "Type", "Modified", "Availability", "Folder"];
+const APP_ICON: *const u16 = 101 as _;
 const CLASS: *const u16 = w!("Rivet.Main.1");
 const DIVIDER: usize = 32;
 const BACK: usize = 10;
@@ -460,6 +461,7 @@ enum Reply {
 struct App {
     h: H,
     c: [H; 33],
+    window_icons: [HICON; 2],
     quick: Vec<H>,
     tooltip: H,
     tool_text: Vec<Vec<u16>>,
@@ -496,6 +498,26 @@ struct App {
     last_tick: u32,
 }
 impl App {
+    // Request both sizes explicitly. LR_SHARED can reuse the wrong size
+    // across monitors, so own these handles separately from the class icon.
+    unsafe fn set_window_icons(&mut self) {
+        let module = GetModuleHandleW(null());
+        for (slot, (kind, metric)) in self
+            .window_icons
+            .iter_mut()
+            .zip([(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)])
+        {
+            let size = GetSystemMetricsForDpi(metric, self.dpi as u32);
+            let icon = LoadImageW(module, APP_ICON, IMAGE_ICON, size, size, 0);
+            if !icon.is_null() {
+                send(self.h, WM_SETICON, kind as _, icon as _);
+                if !slot.is_null() {
+                    DestroyIcon(*slot);
+                }
+                *slot = icon;
+            }
+        }
+    }
     fn tab(&self) -> &Tab {
         &self.cfg.tabs[self.cfg.active]
     }
@@ -541,6 +563,7 @@ impl App {
         let mut a = App {
             h: hwnd,
             c: [null_mut(); 33],
+            window_icons: [null_mut(); 2],
             quick: vec![],
             tooltip: null_mut(),
             tool_text: vec![],
@@ -577,6 +600,7 @@ impl App {
             last_tick: 0,
         };
         a.palette();
+        a.set_window_icons();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr(&*a.view));
         for (id, name) in [
             (BACK, "←"),
@@ -1767,6 +1791,7 @@ impl App {
                 Event::Dpi(r) => {
                     let l = self.capture();
                     self.dpi = GetDpiForWindow(self.h).max(96) as _;
+                    self.set_window_icons();
                     self.view.icons = crate::icons::Types::default();
                     let size = self.px(16);
                     self.view.icons.attach(self.c[LIST], size);
@@ -1907,6 +1932,11 @@ impl Drop for App {
                 DestroyWindow(self.tooltip);
             }
             DestroyWindow(self.h);
+            for icon in self.window_icons {
+                if !icon.is_null() {
+                    DestroyIcon(icon);
+                }
+            }
             DeleteObject(self.font);
             DeleteObject(self.list_font);
             DeleteObject(self.view.symbols);
@@ -1974,7 +2004,7 @@ pub fn run() {
             dwICC: ICC_WIN95_CLASSES,
         });
         let module = GetModuleHandleW(null());
-        let icon = LoadIconW(module, 101 as _);
+        let icon = LoadIconW(module, APP_ICON);
         let wc = WNDCLASSW {
             lpszClassName: CLASS,
             lpfnWndProc: Some(proc),
@@ -2359,6 +2389,31 @@ fn tabs_and_transfers() {
             false,
         );
         ShowWindow(a.h, SW_HIDE);
+        // Exercise the actual WM_SETICON path without changing desktop scaling.
+        let initial_dpi = a.dpi;
+        for dpi in [96, 120, 144, 192, initial_dpi] {
+            a.dpi = dpi;
+            a.set_window_icons();
+            for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+                let icon = send(a.h, WM_GETICON, kind as _, 0) as HICON;
+                assert!(!icon.is_null());
+                let mut info = ICONINFO::default();
+                assert_ne!(GetIconInfo(icon, &mut info), 0);
+                let mut bmp = BITMAP::default();
+                assert_ne!(
+                    GetObjectW(
+                        info.hbmColor,
+                        size_of::<BITMAP>() as _,
+                        (&mut bmp as *mut BITMAP).cast()
+                    ),
+                    0
+                );
+                DeleteObject(info.hbmMask);
+                DeleteObject(info.hbmColor);
+                let size = GetSystemMetricsForDpi(metric, dpi as u32);
+                assert_eq!((bmp.bmWidth, bmp.bmHeight), (size, size));
+            }
+        }
         settle(&mut a);
         chord(&mut a, VK_T, false);
         a.go(dest.clone());

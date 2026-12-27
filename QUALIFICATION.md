@@ -1,3 +1,9 @@
+# Rivet 0.3.1 application icon
+
+The 1,275,904-byte x64 release passed 14 regular tests. The two opt-in clipboard and benchmark cases were excluded. The window test verified the small and large Win32 icon handles and dimensions for 96, 120, 144 and 192 DPI using simulated DPI inputs. A separate portable launch confirmed the title-bar icon on the test desktop.
+
+The icon test reads resource group 101 directly from the linked EXE. It verifies geometry, colours, transparency, masks and antialiasing, then uses LoadImageW and DrawIconEx to render all ten sizes on white and black. The 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 px results passed visual inspection. Existing Explorer caches and physical monitor transitions were outside this check.
+
 # Rivet 0.3.0 qualification
 
 The 938,496-byte x64 release passed 14 automated tests and the Windows UI script. Two opt-in cases (live clipboard and standalone worker benchmark) were excluded. All new checks used synthetic folders and isolated settings. The local Rust toolchain lacks Clippy. Formatting and the locked build passed.

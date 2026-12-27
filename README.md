@@ -1,4 +1,4 @@
-# Rivet 0.3.0
+# Rivet 0.3.1
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
 
@@ -59,6 +59,7 @@ The local workspace contains an ignored Rust 1.101 / LLVM-MinGW toolchain. In Po
 . .\.tools\env.ps1
 cargo test --locked
 cargo build --release --locked
+.\tests\icon.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 .\tests\qualify.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 git log --oneline
 ```
