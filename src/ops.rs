@@ -1,0 +1,293 @@
+use crate::{model::*, search::Stop};
+use std::{
+    ffi::c_void,
+    io,
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use windows::{
+    Win32::{System::Com::*, UI::Shell::*},
+    core::PCWSTR,
+};
+use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, UI::Shell as sh};
+
+pub enum Action {
+    Open,
+    Properties,
+    With,
+    Copy(PathBuf),
+    Move(PathBuf),
+    Recycle,
+    Rename(String),
+    New(String),
+}
+pub fn valid(s: &str) -> bool {
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    !s.is_empty()
+        && !s.ends_with([' ', '.'])
+        && !s.chars().any(|c| c < ' ' || r#"\/:*?"<>|"#.contains(c))
+        && !matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        && !["COM", "LPT"].iter().any(|p| {
+            stem.strip_prefix(p)
+                .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
+        })
+}
+fn check(ok: i32) -> io::Result<()> {
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+fn rename(p: &Path, to: &Path) -> io::Result<()> {
+    check(unsafe {
+        MoveFileExW(
+            wide(ext(p)).as_ptr(),
+            wide(ext(to)).as_ptr(),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    })
+}
+unsafe extern "system" fn progress(
+    _: i64,
+    _: i64,
+    _: i64,
+    _: i64,
+    _: u32,
+    _: u32,
+    _: HANDLE,
+    _: HANDLE,
+    data: *const c_void,
+) -> u32 {
+    if unsafe { &*data.cast::<AtomicBool>() }.load(Ordering::Relaxed) {
+        PROGRESS_CANCEL
+    } else {
+        PROGRESS_CONTINUE
+    }
+}
+fn copy(p: &Path, to: &Path, stop: &AtomicBool) -> io::Result<()> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(io::Error::other("Cancelled"));
+    }
+    check(unsafe {
+        CopyFileExW(
+            wide(ext(p)).as_ptr(),
+            wide(ext(to)).as_ptr(),
+            Some(progress),
+            stop as *const _ as _,
+            null_mut(),
+            COPY_FILE_FAIL_IF_EXISTS,
+        )
+    })
+}
+fn item(p: &Path) -> windows::core::Result<IShellItem> {
+    unsafe { SHCreateItemFromParsingName(PCWSTR(wide(p).as_ptr()), None) }
+}
+fn shell(hwnd: usize, files: &[PathBuf], action: &Action) -> windows::core::Result<()> {
+    unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+        op.SetOwnerWindow(windows::Win32::Foundation::HWND(hwnd as _))?;
+        op.SetOperationFlags(FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_SHOWELEVATIONPROMPT)?;
+        let dest = match action {
+            Action::Copy(d) | Action::Move(d) => Some(item(d)?),
+            _ => None,
+        };
+        for p in files {
+            let src = item(p)?;
+            match action {
+                Action::Copy(_) => {
+                    op.CopyItem(&src, dest.as_ref().unwrap(), PCWSTR::null(), None)?
+                }
+                Action::Move(_) => {
+                    op.MoveItem(&src, dest.as_ref().unwrap(), PCWSTR::null(), None)?
+                }
+                Action::Recycle => op.DeleteItem(&src, None)?,
+                _ => unreachable!(),
+            }
+        }
+        op.PerformOperations()?;
+        if op.GetAnyOperationsAborted()?.as_bool() {
+            return Err(windows::core::Error::new(
+                windows::core::HRESULT(0x800704c7u32 as i32),
+                "Cancelled or skipped. Some items may already have changed.",
+            ));
+        }
+        Ok(())
+    }
+}
+pub fn run(
+    hwnd: usize,
+    files: Vec<PathBuf>,
+    action: Action,
+    stop: Stop,
+    report: impl Fn(usize),
+) -> Result<(), String> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .ok()
+            .map_err(|e| e.to_string())?
+    }
+    let result = execute(hwnd, &files, action, &stop, report);
+    unsafe { CoUninitialize() };
+    result
+}
+fn execute(
+    hwnd: usize,
+    files: &[PathBuf],
+    action: Action,
+    stop: &AtomicBool,
+    report: impl Fn(usize),
+) -> Result<(), String> {
+    let Some(p) = files.first() else {
+        return Err("Select an item first".into());
+    };
+    if files
+        .iter()
+        .any(|f| !f.is_absolute() || f.file_name().is_none())
+    {
+        return Err("Expected absolute item paths".into());
+    }
+    let w = wide(p);
+    let h = hwnd as HWND;
+    match &action {
+        Action::Open => {
+            let code =
+                unsafe { sh::ShellExecuteW(h, null(), w.as_ptr(), null(), null(), 1) } as isize;
+            if code <= 32 {
+                return Err(format!(
+                    "Windows could not open this item (Shell {code}). Check path length and file association."
+                ));
+            }
+        }
+        Action::With => {
+            let info = sh::OPENASINFO {
+                pcszFile: w.as_ptr(),
+                pcszClass: null(),
+                oaifInFlags: sh::OAIF_EXEC | sh::OAIF_ALLOW_REGISTRATION,
+            };
+            let hr = unsafe { sh::SHOpenWithDialog(h, &info) };
+            if hr < 0 {
+                return Err(format!("Open With failed ({hr:#x})"));
+            }
+        }
+        Action::Properties => check(unsafe {
+            sh::SHObjectProperties(h, sh::SHOP_FILEPATH as u32, w.as_ptr(), null())
+        })
+        .map_err(|e| format!("Shell properties unavailable: {e}"))?,
+        Action::New(name) => {
+            if !valid(name) {
+                return Err("Invalid folder name".into());
+            }
+            std::fs::create_dir(ext(&p.join(name))).map_err(|e| e.to_string())?
+        }
+        Action::Rename(name) => {
+            if !valid(name) {
+                return Err("Invalid name".into());
+            }
+            for (i, f) in files.iter().enumerate() {
+                if stop.load(Ordering::Relaxed) {
+                    return Err(format!("Stopped after {i} items"));
+                }
+                let target = if files.len() == 1 {
+                    f.with_file_name(name)
+                } else {
+                    let mut n = std::ffi::OsString::from(format!("{name} {:03}", i + 1));
+                    if !ext(f).is_dir() {
+                        if let Some(e) = f.extension() {
+                            n.push(".");
+                            n.push(e)
+                        }
+                    }
+                    f.with_file_name(n)
+                };
+                if f != &target {
+                    rename(f, &target).map_err(|e| format!("{i} completed. {}: {e}", label(f)))?
+                }
+                report(i + 1)
+            }
+        }
+        Action::Copy(d) | Action::Move(d)
+            if files.iter().any(|f| {
+                wide(f)
+                    .len()
+                    .max(wide(&d.join(f.file_name().unwrap())).len())
+                    >= 260
+            }) =>
+        {
+            for (i, f) in files.iter().enumerate() {
+                if stop.load(Ordering::Relaxed) {
+                    return Err(format!("Stopped after {i} items"));
+                }
+                let target = d.join(f.file_name().unwrap());
+                if matches!(action, Action::Move(_)) {
+                    rename(f, &target)
+                } else {
+                    copy(f, &target, stop)
+                }
+                .map_err(|e| format!("{i} completed. Extended path • {}: {e}", label(f)))?;
+                report(i + 1)
+            }
+        }
+        _ => shell(hwnd, files, &action).map_err(|e| {
+            format!("Windows Shell • {e}\nCheck permissions, connectivity and Shell path limits.")
+        })?,
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names() {
+        for n in ["..", "file.", "COM1.log", "NUL", r"a\b", "x:y", ""] {
+            assert!(!valid(n))
+        }
+        assert!(valid("旅 1.jpg"))
+    }
+    #[test]
+    fn deep_lifecycle() {
+        let root = std::env::temp_dir().join(format!("rivet-{}-deep", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut dir = root.clone();
+        while wide(&dir).len() < 330 {
+            dir.push("東京 🖖 abcdefghijklmnop");
+            std::fs::create_dir(ext(&dir)).unwrap()
+        }
+        let f = dir.join("résumé.txt");
+        let g = dir.join("夜.txt");
+        let h = dir.join("moved.txt");
+        std::fs::write(ext(&f), b"one").unwrap();
+        let stop = AtomicBool::new(true);
+        assert!(copy(&f, &g, &stop).is_err());
+        assert!(!ext(&g).exists());
+        stop.store(false, Ordering::Relaxed);
+        copy(&f, &g, &stop).unwrap();
+        std::fs::write(ext(&g), b"two").unwrap();
+        assert!(copy(&f, &g, &stop).is_err());
+        assert!(rename(&f, &g).is_err());
+        rename(&g, &h).unwrap();
+        assert_eq!(std::fs::read(ext(&h)).unwrap(), b"two");
+        let job = crate::search::start(
+            root.clone(),
+            "résu ext:txt size>2".into(),
+            true,
+            0,
+            false,
+            None,
+        );
+        loop {
+            if let crate::search::Update::Done(rows, _, _) = job.rx.recv().unwrap() {
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].path, f);
+                break;
+            }
+        }
+        std::fs::remove_file(ext(&h)).unwrap();
+        std::fs::remove_file(ext(&f)).unwrap();
+        std::fs::remove_dir_all(ext(&root)).unwrap();
+    }
+}
