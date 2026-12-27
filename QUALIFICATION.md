@@ -1,3 +1,22 @@
+# Rivet 0.5.0 native Office previews
+
+The 1,444,352-byte x64 executable passed 20 regular Rust tests and the Windows UI and icon checks. The dedicated clipboard and standalone benchmark tests stayed opt-in. No work documents were used.
+
+- The interactive Windows desktop rendered synthetic DOCX text, PPTX slide artwork and XLSX cells in the release pane. The restricted command session denied COM activation, so it was used for fallback tests. Word was visible at the first release UI observation about 1.33 seconds after starting the click, including automation overhead. Loading labels lagged the visible Office window in accessibility queries. Reliable per-handler timings and total memory including Office were unavailable.
+- Additional desktop checks during development covered resizing a rendered slide and renaming a workbook with its preview live. After closing the release test window, all three files opened exclusively and moved to a different folder and back.
+- Automated checks covered existing preferences, disabling Office, restart, reset, metadata fallback, a local NTFS Zone.Identifier with ZoneId=3, switching back to text, an offline row, cancellation, nested operation guards, extension allowlisting and the size limit. The UI run covered layout, a temporary window, both pane widths, favourites, Ctrl+wheel, and 20,000 rows in all eight views. Earlier runs encountered popup and drag timing failures and a stall during a large-folder test. The harness now sends related keys together, uses explicit drag endpoints, bounds synchronous row queries and checks for 20,000 files scanned before reporting completion. The final run passed.
+- Untested cases include legacy binary Office formats, very long Office paths, real cloud hydration races, protected documents, a wedged Office process and simultaneous live Office previews across windows. The helper never forcibly closes Office. An external file lock can still prevent a change.
+
+| Release measurement | Result |
+| --- | --- |
+| Warm ready, five launches with preview closed | 439, 448, 442, 418, 429 ms. Median 439 ms |
+| Idle private working set and CPU | 2.86 MiB and 0 ms recorded over five seconds |
+| 20,000 files, preview closed | 13.87 MiB private working set. 534 ms enumeration, 776 ms launch to ready |
+| Cached filtering, first observed subset / complete | 83 / 201 ms |
+| Recursive wildcard disk scan, first observed subset / complete | 4 / 417 ms. The final status confirmed all 20,000 entries checked |
+
+The first subset timing is a UI sample and can include provisional matches from the folder cache. These are individual VM runs with variable load. They do not measure Windows Search index latency.
+
 # Rivet 0.4.0 views and preview
 
 The 1,358,336-byte x64 release passed 17 regular tests, the Win32 UI script and the embedded icon checks. The two opt-in clipboard and standalone benchmark tests were excluded.

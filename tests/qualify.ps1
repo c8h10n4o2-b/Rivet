@@ -21,7 +21,12 @@ public static ulong PrivateWS(IntPtr h){ulong[] a=new ulong[12];if(!K32GetProces
 [DllImport("user32")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int height,bool repaint);
 [DllImport("user32")]public static extern bool ShowWindow(IntPtr h,int cmd);
 [DllImport("user32")]public static extern bool PostMessage(IntPtr h,int m,IntPtr w,IntPtr l);
-[DllImport("user32",CharSet=CharSet.Unicode)]public static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+[DllImport("user32",CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr SendMessageTimeout(IntPtr h,int m,IntPtr w,IntPtr l,uint flags,uint ms,out IntPtr result);
+public static IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l){
+ IntPtr result;
+ if (SendMessageTimeout(h,m,w,l,2,5000,out result)==IntPtr.Zero) throw new TimeoutException("Window did not answer message "+m);
+ return result;
+}
 [DllImport("user32",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")]public static extern IntPtr Write(IntPtr h,int m,IntPtr w,string l);
 [DllImport("user32",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")]public static extern IntPtr Read(IntPtr h,int m,IntPtr w,StringBuilder l);
 [StructLayout(LayoutKind.Sequential)]public struct RECT { public int x,y,r,b; }
@@ -248,6 +253,7 @@ try{
  Assert-Result ([Probe]::Text($bar) -match '20000 shown') 'Enumeration count'
  "Large private working set $([Probe]::PrivateWS($procR.Handle)) B"
  foreach($mode in 100,101,102,103,104,106,107,105){
+  Write-Host "Testing 20000 rows in view $mode"
   Send-RivetCmd $h $mode
   Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($h,24),4100,0,0) -eq 20000) "Virtual row count in mode $mode"
  }
@@ -255,7 +261,7 @@ try{
  [void][Probe]::Write([Probe]::GetDlgItem($h,22),12,0,'')
  Start-Sleep -Milliseconds 400
  Send-RivetCmd $h 15
- Measure-Filter 'needle*.txt' '^200 shown.*checked'
+ Measure-Filter 'needle*.txt' '^200 shown.*20000 checked\s'
  Close-RivetTest
 }finally{
  if($procR -and !$procR.HasExited){[void][Probe]::PostMessage($h,16,0,0);[void]$procR.WaitForExit(2000)}
