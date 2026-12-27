@@ -1,0 +1,202 @@
+use super::*;
+use windows_sys::Win32::UI::Controls::Dialogs::*;
+fn logfont(f: &Font, dpi: i32) -> LOGFONTW {
+    let mut lf = LOGFONTW {
+        lfHeight: -(f.points * dpi + 36) / 72,
+        lfWeight: f.weight,
+        lfItalic: f.italic as _,
+        lfCharSet: DEFAULT_CHARSET,
+        lfQuality: CLEARTYPE_QUALITY,
+        ..Default::default()
+    };
+    for (a, b) in lf.lfFaceName.iter_mut().take(31).zip(f.name.encode_utf16()) {
+        *a = b
+    }
+    lf
+}
+unsafe fn choose(h: H, f: &mut Font) {
+    let mut lf = logfont(f, GetDpiForWindow(h) as _);
+    let mut cf = CHOOSEFONTW {
+        lStructSize: size_of::<CHOOSEFONTW>() as _,
+        hwndOwner: h,
+        lpLogFont: &mut lf,
+        nSizeMin: 8,
+        nSizeMax: 24,
+        Flags: CF_SCREENFONTS
+            | CF_FORCEFONTEXIST
+            | CF_NOVERTFONTS
+            | CF_INITTOLOGFONTSTRUCT
+            | CF_LIMITSIZE,
+        ..Default::default()
+    };
+    if ChooseFontW(&mut cf) != 0 {
+        *f = Font {
+            name: os(&lf.lfFaceName).to_string_lossy().into_owned(),
+            points: ((cf.iPointSize + 5) / 10).clamp(8, 24),
+            weight: lf.lfWeight,
+            italic: lf.lfItalic != 0,
+        }
+    }
+}
+unsafe fn labels(h: H, p: &Preferences) {
+    for (id, f) in [(110, &p.interface), (112, &p.list)] {
+        let mut name = f.name.chars().take(23).collect::<String>();
+        if f.name.chars().count() > 23 {
+            name.push('…')
+        }
+        set(
+            GetDlgItem(h, id),
+            format!(
+                "{name}  ·  {} pt{}{}",
+                f.points,
+                if f.weight >= 600 { " B" } else { "" },
+                if f.italic { " I" } else { "" }
+            ),
+        )
+    }
+}
+unsafe fn load(h: H, p: &Preferences) {
+    labels(h, p);
+    send(
+        GetDlgItem(h, 114),
+        CB_SETCURSEL,
+        SIZES.iter().position(|&v| v == p.size).unwrap_or(0),
+        0,
+    );
+    send(GetDlgItem(h, 115), BM_SETCHECK, p.quick as _, 0);
+}
+unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
+    if m == WM_INITDIALOG {
+        SetWindowLongPtrW(h, GWLP_USERDATA, l);
+        for n in SIZES {
+            send(
+                GetDlgItem(h, 114),
+                CB_ADDSTRING,
+                0,
+                wide(format!("{n} px")).as_ptr() as _,
+            );
+        }
+        load(h, &*(l as *const Preferences));
+        return 1;
+    }
+    if m == WM_CLOSE {
+        EndDialog(h, 0);
+        return 1;
+    }
+    if m != WM_COMMAND {
+        return 0;
+    }
+    let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut Preferences;
+    if p.is_null() {
+        return 0;
+    }
+    match (w & 65535) as i32 {
+        IDOK => {
+            let idx = send(GetDlgItem(h, 114), CB_GETCURSEL, 0, 0) as usize;
+            (*p).size = *SIZES.get(idx).unwrap_or(&16);
+            (*p).quick = send(GetDlgItem(h, 115), BM_GETCHECK, 0, 0) != 0;
+            EndDialog(h, 1);
+        }
+        IDCANCEL => {
+            EndDialog(h, 0);
+        }
+        111 | 113 => {
+            if w & 65535 == 111 {
+                choose(h, &mut (*p).interface)
+            } else {
+                choose(h, &mut (*p).list)
+            }
+            labels(h, &*p)
+        }
+        116 => {
+            *p = Preferences::default();
+            load(h, &*p);
+        }
+        _ => return 0,
+    }
+    1
+}
+impl App {
+    pub(super) fn preferences(&mut self) {
+        unsafe {
+            let mut p = self.cfg.preferences.clone();
+            let result = DialogBoxParamW(
+                GetModuleHandleW(null()),
+                201 as _,
+                self.h,
+                Some(dialog),
+                &mut p as *mut _ as _,
+            );
+            if result < 0 {
+                error(self.h, std::io::Error::last_os_error());
+            }
+            if result == 1 {
+                self.cfg.preferences = p;
+                self.set_font();
+                self.tabs();
+                self.arrange();
+                self.colors();
+                self.save(false);
+            }
+        }
+    }
+    pub(super) fn set_font(&mut self) {
+        unsafe {
+            let p = &self.cfg.preferences;
+            self.view.size = p.size;
+            let old = [self.font, self.list_font, self.view.symbols];
+            self.font = CreateFontIndirectW(&logfont(&p.interface, self.dpi));
+            self.list_font = CreateFontIndirectW(&logfont(&p.list, self.dpi));
+            self.view.symbols = CreateFontW(
+                -self.px(p.size),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as _,
+                0,
+                0,
+                CLEARTYPE_QUALITY as _,
+                0,
+                w!("Segoe MDL2 Assets"),
+            );
+            for (i, h) in self.c.iter().enumerate().filter(|(_, h)| !h.is_null()) {
+                send(
+                    *h,
+                    WM_SETFONT,
+                    if i == LIST { self.list_font } else { self.font } as _,
+                    1,
+                );
+            }
+            let header = send(self.c[LIST], LVM_GETHEADER, 0, 0) as H;
+            send(header, WM_SETFONT, self.list_font as _, 1);
+            for h in &self.quick {
+                send(*h, WM_SETFONT, self.font as _, 1);
+            }
+            let measure = |font| {
+                let dc = GetDC(self.h);
+                let prev = SelectObject(dc, font);
+                let mut tm = TEXTMETRICW::default();
+                GetTextMetricsW(dc, &mut tm);
+                SelectObject(dc, prev);
+                ReleaseDC(self.h, dc);
+                self.dip(tm.tmHeight) + 2
+            };
+            self.line = measure(self.font).max(18);
+            send(
+                self.c[TREE],
+                TVM_SETITEMHEIGHT,
+                self.px(self.line + 3) as _,
+                0,
+            );
+            for f in old {
+                if !f.is_null() {
+                    DeleteObject(f);
+                }
+            }
+        }
+    }
+}

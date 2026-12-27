@@ -37,12 +37,16 @@ fn icon() -> Vec<u8> {
 }
 fn main() {
     println!("cargo:rerun-if-changed=rivet.manifest");
+    println!("cargo:rerun-if-changed=preferences.rc");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("rivet.ico"), icon()).unwrap();
     fs::copy("rivet.manifest", out.join("rivet.manifest")).unwrap();
     fs::write(
         out.join("rivet.rc"),
-        "1 24 \"rivet.manifest\"\n101 ICON \"rivet.ico\"\n",
+        concat!(
+            "1 24 \"rivet.manifest\"\n101 ICON \"rivet.ico\"\n",
+            include_str!("preferences.rc")
+        ),
     )
     .unwrap();
     let msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";

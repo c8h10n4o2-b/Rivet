@@ -1,0 +1,22 @@
+201 DIALOGEX 0, 0, 270, 190
+STYLE 0x80C808C8
+CAPTION "User Preferences"
+FONT 9, "Segoe UI"
+BEGIN
+    GROUPBOX "Fonts", -1, 9, 6, 252, 66
+    LTEXT "Interface", -1, 18, 23, 50, 12
+    LTEXT "", 110, 71, 23, 124, 13
+    PUSHBUTTON "Choose...", 111, 199, 19, 52, 16
+    LTEXT "File list", -1, 18, 47, 50, 12
+    LTEXT "", 112, 71, 47, 124, 13
+    PUSHBUTTON "Choose...", 113, 199, 43, 52, 16
+    GROUPBOX "Toolbars", -1, 9, 78, 252, 72
+    LTEXT "Icon size", -1, 18, 96, 54, 12
+    COMBOBOX 114, 71, 93, 100, 96, 0x50210003
+    CONTROL "Show Quick Launch", 115, "Button", 0x50010003, 18, 114, 194, 12
+    LTEXT "Right-click a shortcut to change its icon or colour.", -1, 18, 130, 234, 12
+    PUSHBUTTON "Reset defaults", 116, 10, 163, 74, 17
+    DEFPUSHBUTTON "OK", 1, 146, 163, 54, 17
+    PUSHBUTTON "Cancel", 2, 207, 163, 54, 17
+END
+

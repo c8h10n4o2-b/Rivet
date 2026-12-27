@@ -162,6 +162,8 @@ impl Layout {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Config {
+    pub preferences: Preferences,
+    pub shortcuts: Vec<Shortcut>,
     pub layout: Layout,
     pub locked: bool,
     pub restore: bool,
@@ -175,6 +177,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            preferences: Preferences::default(),
+            shortcuts: standard_shortcuts(),
             layout: Layout::default(),
             locked: false,
             restore: true,
@@ -202,6 +206,10 @@ impl Config {
             s.tabs.push(Tab::new(home()))
         }
         s.active = s.active.min(s.tabs.len() - 1);
+        s.preferences.sanitise();
+        for q in &mut s.shortcuts {
+            q.color &= 0xffffff;
+        }
         let l = &mut s.layout;
         if l.columns[4] == 120 {
             l.columns[4] = 44;
@@ -326,4 +334,107 @@ mod tests {
         assert_eq!(Config::read(&p).unwrap().tabs[0].path, original);
         fs::remove_file(p).unwrap();
     }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct Font {
+    pub name: String,
+    pub points: i32,
+    pub weight: i32,
+    pub italic: bool,
+}
+impl Default for Font {
+    fn default() -> Self {
+        Self {
+            name: "Segoe UI".into(),
+            points: 10,
+            weight: 400,
+            italic: false,
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct Preferences {
+    pub interface: Font,
+    pub list: Font,
+    pub size: i32,
+    pub quick: bool,
+}
+pub const SIZES: [i32; 5] = [16, 20, 24, 28, 32];
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            interface: Font::default(),
+            list: Font::default(),
+            size: 16,
+            quick: true,
+        }
+    }
+}
+impl Preferences {
+    pub fn sanitise(&mut self) {
+        for f in [&mut self.interface, &mut self.list] {
+            if f.name.is_empty() || f.name.contains('\0') || f.name.encode_utf16().count() > 31 {
+                f.name = "Segoe UI".into()
+            }
+            f.points = f.points.clamp(8, 24);
+            f.weight = f.weight.clamp(100, 1000)
+        }
+        if !SIZES.contains(&self.size) {
+            self.size = 16
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Shortcut {
+    #[serde(with = "path16")]
+    pub path: PathBuf,
+    pub title: String,
+    pub icon: usize,
+    pub color: u32,
+}
+impl Shortcut {
+    pub fn folder(path: PathBuf) -> Self {
+        Self {
+            title: label(&path),
+            path,
+            icon: 0,
+            color: 0x29a1dc,
+        }
+    }
+}
+pub fn standard_shortcuts() -> Vec<Shortcut> {
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+    let mut v = vec![Shortcut {
+        title: "Home".into(),
+        path: home(),
+        icon: 1,
+        color: 0x3797cb,
+    }];
+    for (name, id, icon, color) in [
+        ("Desktop", FOLDERID_Desktop, 2, 0xcf8e3c),
+        ("Documents", FOLDERID_Documents, 3, 0xc98742),
+        ("Downloads", FOLDERID_Downloads, 4, 0x7da540),
+        ("Pictures", FOLDERID_Pictures, 5, 0xbc69a2),
+    ] {
+        let path = unsafe {
+            SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None)
+                .ok()
+                .map(|p| {
+                    let path = PathBuf::from(OsString::from_wide(p.as_wide()));
+                    CoTaskMemFree(Some(p.0.cast()));
+                    path
+                })
+        }
+        .unwrap_or_else(|| home().join(name));
+        v.push(Shortcut {
+            title: name.into(),
+            path,
+            icon,
+            color,
+        });
+    }
+    v
 }

@@ -1,6 +1,8 @@
 //! Window callbacks answer synchronous display requests. All mutations are
 //! queued and applied by the outer pump, including during nested Shell loops.
 #![allow(unsafe_op_in_unsafe_fn)]
+mod preferences;
+mod toolbar;
 use crate::{
     clipboard,
     model::*,
@@ -19,6 +21,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use toolbar::*;
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -77,7 +80,7 @@ const ITEMS: usize = 64;
 const TABMENU: usize = 65;
 const SORT: usize = 70;
 const COL: usize = 80;
-const BOOKMARK: usize = 100;
+const BOOKMARK: usize = 65536;
 type H = HWND;
 fn send(h: H, m: u32, w: usize, l: isize) -> isize {
     unsafe { SendMessageW(h, m, w, l) }
@@ -189,6 +192,9 @@ fn system_dark() -> bool {
 struct View {
     rows: Rows,
     icons: crate::icons::Types,
+    symbols: HFONT,
+    shortcuts: Vec<Shortcut>,
+    size: i32,
     dark: bool,
     bg: HBRUSH,
     field: HBRUSH,
@@ -211,6 +217,7 @@ enum Event {
     Release,
     Drop(Vec<PathBuf>),
     ChangeTheme,
+    Custom(usize),
 }
 thread_local! {static QUEUE:RefCell<VecDeque<(H,Event)>>=RefCell::new(VecDeque::new());}
 fn push(h: H, e: Event) {
@@ -261,17 +268,8 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                 0x262321
             };
             FillRect(dc, &r, if active { v.field } else { v.bg });
-            SetTextColor(dc, fg);
             SetBkMode(dc, TRANSPARENT as _);
-            let mut text = wide(read(d.hwndItem));
-            let mut rc = r;
-            DrawTextW(
-                dc,
-                text.as_mut_ptr(),
-                -1,
-                &mut rc,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
+            toolbar::draw(v, d, fg);
             return 1;
         }
         WM_ERASEBKGND => {
@@ -292,6 +290,14 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                 },
             );
             return if field { v.field } else { v.bg } as isize;
+        }
+        WM_CONTEXTMENU if w != 0 && w != h as usize => {
+            let id = GetDlgCtrlID(w as H) as usize;
+            if id >= QUICK || id == OVERFLOW || id == ADD_QUICK {
+                push(h, Event::Custom(id));
+                return 0;
+            }
+            return DefWindowProcW(h, m, w, l);
         }
         WM_COMMAND => {
             let id = w & 65535;
@@ -444,7 +450,12 @@ enum Reply {
 }
 struct App {
     h: H,
-    c: [H; 30],
+    c: [H; 32],
+    quick: Vec<H>,
+    tooltip: H,
+    tool_text: Vec<Vec<u16>>,
+    list_font: HFONT,
+    line: i32,
     view: Box<View>,
     cfg: Config,
     layout: Layout,
@@ -519,7 +530,12 @@ impl App {
         let (tx, rx) = channel();
         let mut a = App {
             h: hwnd,
-            c: [null_mut(); 30],
+            c: [null_mut(); 32],
+            quick: vec![],
+            tooltip: null_mut(),
+            tool_text: vec![],
+            list_font: null_mut(),
+            line: 18,
             cfg,
             layout,
             file,
@@ -563,6 +579,8 @@ impl App {
             (CLOSE, "×"),
             (APPLY, "Apply"),
             (CANCEL, "Cancel"),
+            (ADD_QUICK, "Pin current folder to Quick Launch"),
+            (OVERFLOW, "More folders"),
         ] {
             a.control(id, w!("BUTTON"), name, BS_OWNERDRAW as _);
         }
@@ -599,6 +617,7 @@ impl App {
             hwnd as _,
         );
         a.set_font();
+        a.rebuild_quick();
         a.colors();
         let l = a.c[LIST];
         send(
@@ -714,86 +733,6 @@ impl App {
             redraw(self.h);
         }
     }
-    fn set_font(&mut self) {
-        unsafe {
-            let old = self.font;
-            self.font = CreateFontW(
-                -self.px(14),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as _,
-                0,
-                0,
-                CLEARTYPE_QUALITY as _,
-                0,
-                w!("Segoe UI"),
-            );
-            for h in self.c.iter().filter(|h| !h.is_null()) {
-                send(*h, WM_SETFONT, self.font as _, 1);
-            }
-            if !old.is_null() {
-                DeleteObject(old);
-            }
-        }
-    }
-    fn arrange(&self) {
-        let r = rect(self.h);
-        let w = self.dip(r.right);
-        let h = self.dip(r.bottom);
-        let place = |id: usize, x: i32, y: i32, width: i32, height: i32| unsafe {
-            MoveWindow(
-                self.c[id],
-                self.px(x),
-                self.px(y),
-                self.px(width.max(1)),
-                self.px(height.max(1)),
-                1,
-            )
-        };
-        let tree = self.layout.tree.min((w / 2).max(100));
-        let pane = if self.layout.preview && w > 740 {
-            220
-        } else {
-            0
-        };
-        place(TABS, 6, 5, w - 109, 28);
-        place(ADD, w - 100, 4, 29, 26);
-        place(CLOSE, w - 69, 4, 29, 26);
-        place(MENU, w - 37, 4, 31, 26);
-        for i in 0..5 {
-            place(BACK + i, 6 + i as i32 * 32, 36, 30, 28);
-        }
-        let search = (w / 4).clamp(145, 400);
-        let asking = self.prompt.is_some();
-        place(
-            ADDR,
-            169,
-            37,
-            if asking { w - 320 } else { w - search - 259 },
-            26,
-        );
-        place(QUERY, w - search - 84, 37, search, 26);
-        place(MODE, w - 81, 36, 75, 28);
-        place(APPLY, w - 145, 36, 66, 28);
-        place(CANCEL, w - 76, 36, 70, 28);
-        for id in [APPLY, CANCEL] {
-            show(self.c[id], asking)
-        }
-        for id in [QUERY, MODE] {
-            show(self.c[id], !asking)
-        }
-        place(TREE, 0, 70, tree, h - 96);
-        place(LIST, tree + 5, 70, w - tree - 5 - pane, h - 96);
-        show(self.c[PREVIEW], pane > 0);
-        place(PREVIEW, w - pane + 10, 82, pane - 18, h - 116);
-        place(STATUS, 10, h - 22, w - 20, 21);
-    }
-
     fn capture(&self) -> Layout {
         unsafe {
             let mut l = self.layout.clone();
@@ -870,28 +809,57 @@ impl App {
         self.expanded.clear();
         send(self.c[TREE], TVM_DELETEITEM, 0, TVI_ROOT);
         self.tree.clear();
-        self.node(TVI_ROOT, home(), "Home".into());
-        for s in ["Desktop", "Documents", "Downloads", "Pictures"] {
-            self.node(TVI_ROOT, home().join(s), s.into());
+        let fav = self.group("★   Favourites");
+        if self.cfg.favourites.is_empty() {
+            self.special(fav, "+  Add current folder", -2, false);
+        }
+        for f in self.cfg.favourites.clone() {
+            self.node(fav, f.path.clone(), label(&f.path));
+        }
+        send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, fav);
+        let folders = self.group("Folders");
+        for q in standard_shortcuts() {
+            self.node(folders, q.path, q.title);
         }
         for v in ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"] {
             if let Some(v) = std::env::var_os(v) {
                 let p = PathBuf::from(v);
                 if !self.tree.contains(&p) {
-                    self.node(TVI_ROOT, p.clone(), label(&p));
+                    self.node(folders, p.clone(), label(&p));
                 }
             }
         }
-        for f in self.cfg.favourites.clone() {
-            self.node(TVI_ROOT, f.path.clone(), format!("★  {}", label(&f.path)));
-        }
+        send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, folders);
+        let drives_root = self.group("Drives");
         let drives = unsafe { GetLogicalDrives() };
         for i in 0..26 {
             if drives & (1 << i) != 0 {
                 let d = format!("{}:\\", (65 + i) as u8 as char);
-                self.node(TVI_ROOT, d.clone().into(), d);
+                self.node(drives_root, d.clone().into(), d);
             }
         }
+        send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, drives_root);
+    }
+    fn special(&self, parent: isize, title: &str, value: isize, group: bool) -> isize {
+        let mut text = wide(title);
+        let item = TVITEMW {
+            mask: TVIF_PARAM | TVIF_TEXT | TVIF_CHILDREN | TVIF_STATE,
+            stateMask: TVIS_BOLD,
+            state: if group { TVIS_BOLD } else { 0 },
+            pszText: text.as_mut_ptr(),
+            lParam: value,
+            cChildren: group as _,
+            ..Default::default()
+        };
+        let data = TVINSERTSTRUCTW {
+            hParent: parent,
+            hInsertAfter: TVI_LAST,
+            Anonymous: TVINSERTSTRUCTW_0 { item },
+        };
+        send(self.c[TREE], TVM_INSERTITEMW, 0, ptr(&data))
+    }
+    fn group(&self, title: &str) -> isize {
+        self.special(TVI_ROOT, title, -1, true)
     }
     fn expand(&mut self, i: usize, id: isize) {
         let Some(p) = self.tree.get(i).cloned() else {
@@ -1363,6 +1331,11 @@ impl App {
                             .iter()
                             .any(|f| f.path == self.tab().path),
                     );
+                    add(
+                        ADD_QUICK,
+                        "Pin to Quick Launch",
+                        self.cfg.shortcuts.iter().any(|s| s.path == self.tab().path),
+                    );
                     for (i, t) in self.cfg.favourites.iter().enumerate() {
                         add(
                             BOOKMARK + i,
@@ -1372,6 +1345,14 @@ impl App {
                     }
                 }
                 _ => {
+                    add(PREFERENCES, "User Preferences…\tCtrl+,", false);
+                    add(TOGGLE, "Show Quick Launch", self.cfg.preferences.quick);
+                    add(
+                        ADD_QUICK,
+                        "Pin current folder to Quick Launch",
+                        self.cfg.shortcuts.iter().any(|s| s.path == self.tab().path),
+                    );
+                    add(0, "", false);
                     add(NEW, "New window\tCtrl+N", false);
                     add(ADD, "New tab\tCtrl+T", false);
                     add(DUP, "Duplicate tab", false);
@@ -1455,6 +1436,19 @@ impl App {
         let files = || self.files();
         match id {
             ADD => self.add(Tab::new(p)),
+            PREFERENCES => self.preferences(),
+            TOGGLE => {
+                self.cfg.preferences.quick = !self.cfg.preferences.quick;
+                self.arrange();
+                self.save(false);
+            }
+            ADD_QUICK => self.toggle_quick(),
+            OVERFLOW => self.overflow(false),
+            QUICK..BOOKMARK => {
+                if let Some(q) = self.cfg.shortcuts.get(id - QUICK) {
+                    self.go(q.path.clone())
+                }
+            }
             DUP => {
                 let mut t = self.tab().clone();
                 t.pin = false;
@@ -1517,6 +1511,7 @@ impl App {
                     self.cfg.favourites.push(Tab::new(p))
                 }
                 self.roots();
+                self.save(false);
             }
             MENU | ITEMS | FAV | TABMENU => self.menu(id),
             DEFAULT => {
@@ -1620,7 +1615,7 @@ impl App {
             HELP => {
                 message(
                     h,
-                    "Ctrl+L   Address       Ctrl+F   Search       Ctrl+E   Folder / Subtree\nCtrl+T   New tab       Ctrl+Shift+T   Reopen       Ctrl+N   Window\nRight-click a tab to pin or duplicate. Drag tabs to reorder.\nDrag files to a tab or Rivet list to copy. Hold Shift to move.\nCtrl+Shift+C   Copy path       Ctrl+Shift+N   New folder\nF2   Rename selection       Alt+P   File details       F5   Refresh\n\nSearch by partial name or wildcard. Combine with\next:jpg   size>1mb   size<5gb   after:2025-01-01   before:2026-01-01\nSubtree checks disk as well as indexed hints. Links are skipped.\ncontent:word   Windows index only, including subfolders.\nEsc stops a scan or clears a filter. Use Windows’ Cancel for Shell operations.",
+                    "Ctrl+,   User Preferences     •     Right-click shortcuts for icon and colour\nCtrl+L   Address       Ctrl+F   Search       Ctrl+E   Folder / Subtree\nCtrl+T   New tab       Ctrl+Shift+T   Reopen       Ctrl+N   Window\nRight-click a tab to pin or duplicate. Drag tabs to reorder.\nDrag files to a tab or Rivet list to copy. Hold Shift to move.\nCtrl+Shift+C   Copy path       Ctrl+Shift+N   New folder\nF2   Rename selection       Alt+P   File details       F5   Refresh\n\nSearch by partial name or wildcard. Combine with\next:jpg   size>1mb   size<5gb   after:2025-01-01   before:2026-01-01\nSubtree checks disk as well as indexed hints. Links are skipped.\ncontent:word   Windows index only, including subfolders.\nEsc stops a scan or clears a filter. Use Windows’ Cancel for Shell operations.",
                     MB_ICONINFORMATION,
                 );
             }
@@ -1675,6 +1670,7 @@ impl App {
                 return true;
             }
             VK_F1 => HELP,
+            VK_OEM_COMMA if ctrl => PREFERENCES,
             VK_F5 => REFRESH,
             VK_F2 if !editbox => RENAME,
             VK_F10 if shift => ITEMS,
@@ -1802,7 +1798,20 @@ impl App {
                         self.switch(i)
                     }
                 }
+                Event::Custom(id) => {
+                    if id == OVERFLOW {
+                        self.overflow(true)
+                    } else if id == ADD_QUICK {
+                        self.preferences()
+                    } else if id >= QUICK {
+                        self.customise(id - QUICK)
+                    }
+                }
                 Event::Go(i) => {
+                    if i == (-2isize) as usize {
+                        self.command(STAR);
+                        return;
+                    }
                     if let Some(p) = self.tree.get(i) {
                         self.go(p.clone())
                     }
@@ -1859,8 +1868,13 @@ impl Drop for App {
         unsafe {
             self.tree_stop.store(true, Ordering::Relaxed);
             SetWindowLongPtrW(self.h, GWLP_USERDATA, 0);
+            if !self.tooltip.is_null() {
+                DestroyWindow(self.tooltip);
+            }
             DestroyWindow(self.h);
             DeleteObject(self.font);
+            DeleteObject(self.list_font);
+            DeleteObject(self.view.symbols);
             DeleteObject(self.view.bg);
             DeleteObject(self.view.field);
         }
@@ -2036,7 +2050,31 @@ pub fn run() {
                         apps.push(App::create(c, None, true))
                     }
                     Event::Release => release(&mut apps, i),
-                    _ => apps[i].event(e),
+                    _ => {
+                        let settings = matches!(
+                            &e,
+                            Event::Cmd(PREFERENCES | ADD_QUICK | TOGGLE) | Event::Custom(_)
+                        );
+                        apps[i].event(e);
+                        if settings && apps.len() > 1 {
+                            let pref = apps[i].cfg.preferences.clone();
+                            let shortcuts = apps[i].cfg.shortcuts.clone();
+                            for (j, a) in apps.iter_mut().enumerate() {
+                                if i != j
+                                    && (a.cfg.preferences != pref || a.cfg.shortcuts != shortcuts)
+                                {
+                                    a.cfg.preferences = pref.clone();
+                                    a.cfg.shortcuts = shortcuts.clone();
+                                    a.set_font();
+                                    a.rebuild_quick();
+                                    a.tabs();
+                                    a.arrange();
+                                    a.colors();
+                                    a.save(false);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2321,6 +2359,30 @@ fn tabs_and_transfers() {
             }
         }
         assert!(!indexes.is_empty());
+        a.command(STAR);
+        assert_eq!(a.cfg.favourites[0].path, other);
+        let root = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_ROOT as _, 0);
+        let child = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_CHILD as _, root);
+        assert_ne!(child, 0);
+        let mut item = TVITEMW {
+            mask: TVIF_PARAM,
+            hItem: child,
+            ..Default::default()
+        };
+        send(a.c[TREE], TVM_GETITEMW, 0, &mut item as *mut _ as _);
+        assert_eq!(a.tree[item.lParam as usize], other);
+        let n = a.quick.len();
+        a.command(ADD_QUICK);
+        assert_eq!(a.quick.len(), n + 1);
+        assert_eq!(a.view.shortcuts[n].path, other);
+        a.command(BACK);
+        settle(&mut a);
+        a.command(QUICK + n);
+        settle(&mut a);
+        assert_eq!(a.tab().path, other);
+        a.command(ADD_QUICK);
+        assert_eq!(a.quick.len(), n);
+        assert_eq!(a.cfg.favourites.len(), 1);
     }
     std::fs::remove_dir_all(base).unwrap()
 }
