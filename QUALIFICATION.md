@@ -1,0 +1,31 @@
+# Rivet 0.1.0 qualification
+
+Windows 11 x64, build 26200. Rust 1.101.0, x86_64-pc-windows-gnullvm, release profile. All filesystem fixtures were synthetic. These results describe this VM and run only.
+
+| Measurement | Result |
+| --- | --- |
+| Release executable | 826,880 bytes |
+| First launch of new test copy to ready | 1,079 ms |
+| Five warm launches to three-item folder ready | 88, 86, 91, 91, 87 ms rounded, median 88 ms |
+| Idle private working set / total working set | 1.61 / 19.44 MiB |
+| Idle private commit | 3.60 MiB |
+| Idle CPU over five seconds | 0 ms recorded at process timer resolution |
+| 20,000-file folder, launch through enumeration | 197 ms, including 107 ms reported by the UI |
+| Private working set after loading 20,000 files | 12.77 MiB |
+| Cached filter, first observation / completion | 33 / 47 ms |
+| Recursive wildcard, first observation / completion | 107 / 142 ms |
+| Longest observed list and status poll in those searches | 4.1 / 3.1 ms respectively |
+
+The PowerShell harness measures from setting the edit field through the control count and status update, including debounce and sampling time. Both queries returned 200 matches. The 20,000 files were in one flat folder. The recursive test forces traversal mode. It does not model deep network latency. Poll times are samples, not worst-case frame bounds.
+
+A separate optimised worker run measured enumeration at 5.25 ms to first batch and 29.42 ms total. Cached partial name matching took 0.13 / 1.43 ms. A recursive wildcard took 4.32 / 31.72 ms with disk fallback. A scan stopped after its first batch and disconnected in 0.056 ms. The local Search provider returned access denied, so there is no indexed latency claim.
+
+## Coverage
+
+- 13 automated tests passed. Two opt-in tests are excluded from the default suite. The release benchmark passed separately. The isolated live clipboard test could not create a private Windows station in this sandbox. No existing clipboard data was replaced for the test.
+- The tab test drove real controls, Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+Tab in both directions, Ctrl+C/X/V, in-memory DROPFILES decoded by Windows, and real Shell copy and move. Explorer and other applications were not end-to-end clipboard tested.
+- Tested extended paths over 330 UTF-16 units, Unicode creation, enumeration, search, conflict preservation, cancellation before copying, directory copying, same-volume move, rename and direct synthetic cleanup. Recycle Bin behaviour and long-path Shell handlers remain unverified.
+- Verified a locked window returned to (120, 90) at 936 × 612 with two tabs after resizing the primary and secondary, closing the secondary and restarting. A maximised restart also passed. Fractional DPI and monitor fallback were tested mathematically. Physical mixed-monitor transitions were not exercised.
+- Light and dark controls inspected. Live drag-and-drop, mid-operation Shell cancellation, permission failures on work folders, SMB disconnects, indexed content, real cloud hydration, OneDrive and synced Teams or SharePoint remain unqualified. No real synced files were opened. Cloud status tests used synthetic attribute flags.
+
+Use `tests\qualify.ps1` on the release executable to repeat the UI run. It creates a unique test directory under the ignored fixtures folder and removes that directory after testing. The optional worker benchmark expects 20,000 fixture files under `fixtures\large` named sample-N.txt, replacing sample with needle for multiples of 100 starting at zero. Run `cargo test --release benchmark -- --ignored --nocapture` after generating that fixture.

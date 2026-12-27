@@ -1,0 +1,59 @@
+# Rivet 0.1.0
+
+Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
+
+## Start here
+
+Open a second tab with Ctrl+T. Press Ctrl+L to type a folder or UNC path. Select files, copy or cut, switch tabs with Ctrl+Tab and paste. Right-click a tab to pin or duplicate it. Drag its label to reorder it.
+
+| Task | Control |
+| --- | --- |
+| New, close, reopen tab | Ctrl+T, Ctrl+W, Ctrl+Shift+T |
+| Switch tabs in either direction | Ctrl+Tab, Ctrl+Shift+Tab |
+| Temporary window | Ctrl+N |
+| Back, forward, up, refresh | Alt+Left, Alt+Right, Alt+Up, F5 |
+| Filter, toggle Folder / Subtree | Ctrl+F, Ctrl+E |
+| Copy, cut, paste, copy paths | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Shift+C |
+| Rename, batch rename, delete | F2 on one or more items, Delete |
+| Create folder | Ctrl+Shift+N |
+| Properties, metadata pane | Alt+Enter, Alt+P |
+| Favourites, settings, help | Star, top-right menu, F1 |
+
+Drag files to another tab or to a list in another Ctrl+N window. Copy is the default. Hold Shift to move and confirm the destination. External file drops into Rivet copy. Dragging out to another application or across independent processes is unsupported. Use the clipboard there.
+
+F2 and New Folder use the address field. Press Enter to apply or Escape to cancel. A batch adds a three-digit number to the base name and retains file extensions. It stops on a conflict and leaves earlier successful changes in place. Properties and Open With act on the first selection. The context menu contains Rivet commands, without third-party Shell extensions. F5 rereads external changes.
+
+## Layout
+
+Drag the divider, resize or reorder the column headers, and use the menu to toggle individual columns. Choose **Save as Default Layout** then **Lock default layout** to keep those dimensions. **Restore last tabs** remains independent. With restoration off, startup uses the explicitly saved tabs or Home. A pinned tab resists normal closure. Tab paths and pins persist, while queries, history and closed tabs are in memory. Ctrl+N windows cannot save over the primary session.
+
+The appearance command cycles System, Light and Dark. The default settings file is `%LOCALAPPDATA%\Rivet\rivet.json`. For portable settings use `Rivet.exe --portable` or place an empty `Rivet.portable` next to the executable. This writes `rivet.json` beside it. Settings contain local path history for open tabs and favourites. Keep them private. A folder argument starts with that folder.
+
+## Search
+
+**Folder** filters the current folder. **Subtree** searches the address and everything below it when the query is nonempty. Use a drive root or a synced library path as the address. Press Escape to stop, retaining partial results, or again to clear. Example queries follow.
+
+- `invoice` matches a partial filename.
+- `*.jp? after:2026-01-01 size>2mb` matches a wildcard with modified date and size limits.
+- `report ext:pdf before:2026-12-01 size<1gb` combines filters.
+- `content:proposal` explicitly uses indexed content in the subtree. Use one word. Unindexed content is excluded.
+
+Dates use local time, inclusive after and exclusive before. Size comparisons are strict and use binary units. A wildcard applies to the whole filename. For filename queries the Windows index can supply early matches. The disk scan determines the final results. The status line identifies the source, skipped links and access errors. Check the status before relying on completeness. No background crawler runs.
+
+**Cloud safety.** Lists, filters and the details pane use metadata only. Availability is inferred from attributes, without provider-specific sync or conflict reporting. Opening, copying or invoking a Shell extension may download data. Network volumes may lack a Recycle Bin. Review the destination and Windows prompts before confirming.
+
+## Build and verify
+
+The local workspace contains an ignored Rust 1.101 / LLVM-MinGW toolchain. In PowerShell at the project root use the following commands.
+
+```powershell
+. .\.tools\env.ps1
+cargo test --locked
+cargo build --release --locked
+.\tests\qualify.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
+git log --oneline
+```
+
+The sandbox reserves the conventional Git metadata path. Use `.\git-rivet.ps1 status` in a fresh PowerShell session with Git available, or load the environment above. History lives in `.rivet-git`. To recreate a normal repository elsewhere, run `git clone .\dist\Rivet.bundle Rivet-source` from the project root. No network remote was configured.
+
+In a clean checkout, use a current x64 Windows Rust toolchain. Use a Visual Studio developer shell with Windows SDK rc.exe for MSVC, or x86_64-pc-windows-gnullvm with LLVM-MinGW clang and windres on PATH. Only the latter target was qualified here. Build with `cargo build --release --locked`. The source archive excludes tools, test data, local settings and binaries. See ARCHITECTURE.md and QUALIFICATION.md.
