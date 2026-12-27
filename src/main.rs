@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod art;
 mod clipboard;
 mod icons;
 mod index;

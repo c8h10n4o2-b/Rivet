@@ -1,8 +1,10 @@
 //! Window callbacks answer synchronous display requests. All mutations are
 //! queued and applied by the outer pump, including during nested Shell loops.
 #![allow(unsafe_op_in_unsafe_fn)]
+mod divider;
 mod preferences;
 mod toolbar;
+mod tree;
 use crate::{
     clipboard,
     model::*,
@@ -34,6 +36,7 @@ use windows_sys::{
 };
 const TITLES: [&str; 6] = ["Name", "Size", "Type", "Modified", "Availability", "Folder"];
 const CLASS: *const u16 = w!("Rivet.Main.1");
+const DIVIDER: usize = 32;
 const BACK: usize = 10;
 const NEXT: usize = 11;
 const UP: usize = 12;
@@ -212,12 +215,13 @@ enum Event {
     Go(usize),
     Expand(usize, isize),
     Drag,
-    Down(i32),
-    Motion(i32),
+    Width(Option<i32>),
+    Motion,
     Release,
     Drop(Vec<PathBuf>),
     ChangeTheme,
     Custom(usize),
+    Favourite(Option<POINT>),
 }
 thread_local! {static QUEUE:RefCell<VecDeque<(H,Event)>>=RefCell::new(VecDeque::new());}
 fn push(h: H, e: Event) {
@@ -367,6 +371,10 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                     Event::Tab(send(n.hwndFrom, TCM_GETCURSEL, 0, 0) as usize),
                 ),
                 (TABS, NM_RCLICK) => push(h, Event::Cmd(TABMENU)),
+                (TREE, NM_RCLICK) => {
+                    push(h, Event::Favourite(Some(pos())));
+                    return 1;
+                }
                 (TREE, TVN_SELCHANGEDW) => {
                     let t = &*(l as *const NMTREEVIEWW);
                     if t.action != 0 {
@@ -375,17 +383,18 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                 }
                 (TREE, TVN_ITEMEXPANDINGW) => {
                     let t = &*(l as *const NMTREEVIEWW);
-                    if t.action == TVE_EXPAND {
+                    if t.action == TVE_EXPAND && t.itemNew.lParam >= 0 {
+                        tree::loading(n.hwndFrom, t.itemNew.hItem);
                         push(h, Event::Expand(t.itemNew.lParam as _, t.itemNew.hItem))
                     }
                 }
                 _ => {}
             }
         }
-        WM_LBUTTONDOWN => push(h, Event::Down(point(l).0)),
+
         WM_MOUSEMOVE => {
             if GetCapture() == h {
-                push(h, Event::Motion(point(l).0))
+                push(h, Event::Motion)
             }
         }
         WM_LBUTTONUP => push(h, Event::Release),
@@ -450,7 +459,7 @@ enum Reply {
 }
 struct App {
     h: H,
-    c: [H; 32],
+    c: [H; 33],
     quick: Vec<H>,
     tooltip: H,
     tool_text: Vec<Vec<u16>>,
@@ -464,6 +473,7 @@ struct App {
     dpi: i32,
     closed: Vec<Tab>,
     tree: Vec<PathBuf>,
+    tree_art: crate::art::Images,
     expanded: HashSet<usize>,
     epoch: u32,
     tree_stop: Stop,
@@ -480,7 +490,7 @@ struct App {
     prompt: Option<(bool, Vec<PathBuf>)>,
     op: Option<Stop>,
     progress: String,
-    split: bool,
+
     drag: Vec<PathBuf>,
     moving: Option<usize>,
     last_tick: u32,
@@ -530,7 +540,7 @@ impl App {
         let (tx, rx) = channel();
         let mut a = App {
             h: hwnd,
-            c: [null_mut(); 32],
+            c: [null_mut(); 33],
             quick: vec![],
             tooltip: null_mut(),
             tool_text: vec![],
@@ -544,6 +554,7 @@ impl App {
             dpi: GetDpiForWindow(hwnd).max(96) as i32,
             closed: vec![],
             tree: vec![],
+            tree_art: Default::default(),
             expanded: HashSet::new(),
             epoch: 0,
             tree_stop: Arc::default(),
@@ -560,7 +571,7 @@ impl App {
             prompt: None,
             op: None,
             progress: String::new(),
-            split: false,
+
             drag: vec![],
             moving: None,
             last_tick: 0,
@@ -607,6 +618,8 @@ impl App {
             "",
             LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
         );
+        a.control(DIVIDER, w!("STATIC"), "", 0x100 /* SS_NOTIFY */);
+        SetWindowSubclass(a.c[DIVIDER], Some(divider::procedure), 3, hwnd as _);
         a.control(STATUS, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
         a.control(PREVIEW, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
         SetWindowSubclass(a.c[TABS], Some(strip), 1, hwnd as _);
@@ -786,9 +799,14 @@ impl App {
         true
     }
     fn node(&mut self, parent: isize, p: PathBuf, title: String) -> isize {
+        self.node_image(parent, p, title, tree::FOLDER)
+    }
+    fn node_image(&mut self, parent: isize, p: PathBuf, title: String, image: i32) -> isize {
         let mut s = wide(title);
         let item = TVITEMW {
-            mask: TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN,
+            mask: TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
+            iImage: image,
+            iSelectedImage: image,
             pszText: s.as_mut_ptr(),
             lParam: self.tree.len() as _,
             cChildren: 1,
@@ -809,41 +827,49 @@ impl App {
         self.expanded.clear();
         send(self.c[TREE], TVM_DELETEITEM, 0, TVI_ROOT);
         self.tree.clear();
-        let fav = self.group("★   Favourites");
+        self.tree_images();
+        let fav = self.group("Favourites", tree::STAR_IMAGE);
         if self.cfg.favourites.is_empty() {
-            self.special(fav, "+  Add current folder", -2, false);
+            self.special(fav, "Add current folder", -2, false, tree::PLUS);
         }
-        for f in self.cfg.favourites.clone() {
-            self.node(fav, f.path.clone(), label(&f.path));
+        for (i, f) in self.cfg.favourites.clone().into_iter().enumerate() {
+            self.node_image(fav, f.path, f.title, tree::FIRST_FAV + i as i32);
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, fav);
-        let folders = self.group("Folders");
+        let folders = self.group("Folders", tree::FOLDER);
         for q in standard_shortcuts() {
             self.node(folders, q.path, q.title);
         }
         for v in ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"] {
             if let Some(v) = std::env::var_os(v) {
                 let p = PathBuf::from(v);
-                if !self.tree.contains(&p) {
+                if !self.tree[self.cfg.favourites.len()..].contains(&p) {
                     self.node(folders, p.clone(), label(&p));
                 }
             }
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, folders);
-        let drives_root = self.group("Drives");
+        let drives_root = self.group("Drives", tree::DRIVE);
         let drives = unsafe { GetLogicalDrives() };
         for i in 0..26 {
             if drives & (1 << i) != 0 {
                 let d = format!("{}:\\", (65 + i) as u8 as char);
-                self.node(drives_root, d.clone().into(), d);
+                self.node_image(drives_root, d.clone().into(), d, tree::DRIVE);
             }
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, drives_root);
     }
-    fn special(&self, parent: isize, title: &str, value: isize, group: bool) -> isize {
+    fn special(&self, parent: isize, title: &str, value: isize, group: bool, image: i32) -> isize {
         let mut text = wide(title);
         let item = TVITEMW {
-            mask: TVIF_PARAM | TVIF_TEXT | TVIF_CHILDREN | TVIF_STATE,
+            mask: TVIF_PARAM
+                | TVIF_TEXT
+                | TVIF_CHILDREN
+                | TVIF_STATE
+                | TVIF_IMAGE
+                | TVIF_SELECTEDIMAGE,
+            iImage: image,
+            iSelectedImage: image,
             stateMask: TVIS_BOLD,
             state: if group { TVIS_BOLD } else { 0 },
             pszText: text.as_mut_ptr(),
@@ -858,8 +884,8 @@ impl App {
         };
         send(self.c[TREE], TVM_INSERTITEMW, 0, ptr(&data))
     }
-    fn group(&self, title: &str) -> isize {
-        self.special(TVI_ROOT, title, -1, true)
+    fn group(&self, title: &str, image: i32) -> isize {
+        self.special(TVI_ROOT, title, -1, true, image)
     }
     fn expand(&mut self, i: usize, id: isize) {
         let Some(p) = self.tree.get(i).cloned() else {
@@ -1130,13 +1156,7 @@ impl App {
             match msg {
                 Reply::Nodes(epoch, id, paths, err) => {
                     if epoch == self.epoch {
-                        if !err.is_empty() {
-                            self.info = err
-                        }
-                        for p in paths {
-                            let name = label(&p);
-                            self.node(id, p, name);
-                        }
+                        self.receive_children(id, paths, err);
                     }
                 }
                 Reply::Progress(n) => {
@@ -1508,7 +1528,7 @@ impl App {
                 if let Some(i) = self.cfg.favourites.iter().position(|t| t.path == p) {
                     self.cfg.favourites.remove(i);
                 } else {
-                    self.cfg.favourites.push(Tab::new(p))
+                    self.cfg.favourites.push(Shortcut::folder(p))
                 }
                 self.roots();
                 self.save(false);
@@ -1673,6 +1693,10 @@ impl App {
             VK_OEM_COMMA if ctrl => PREFERENCES,
             VK_F5 => REFRESH,
             VK_F2 if !editbox => RENAME,
+            VK_APPS | VK_F10 if m.hwnd == self.c[TREE] && (k == VK_APPS || shift) => {
+                push(self.h, Event::Favourite(None));
+                return true;
+            }
             VK_F10 if shift => ITEMS,
             VK_APPS => ITEMS,
             VK_L if ctrl => {
@@ -1746,6 +1770,7 @@ impl App {
                     self.view.icons = crate::icons::Types::default();
                     let size = self.px(16);
                     self.view.icons.attach(self.c[LIST], size);
+                    self.tree_images();
                     self.set_font();
                     for (i, v) in l.columns.iter().enumerate() {
                         send(self.c[LIST], LVM_SETCOLUMNWIDTH, i, self.px(*v) as _);
@@ -1798,6 +1823,11 @@ impl App {
                         self.switch(i)
                     }
                 }
+                Event::Favourite(point) => {
+                    if let Some((index, anchor)) = self.favourite_at(point) {
+                        self.edit_link(index, true, anchor)
+                    }
+                }
                 Event::Custom(id) => {
                     if id == OVERFLOW {
                         self.overflow(true)
@@ -1813,23 +1843,28 @@ impl App {
                         return;
                     }
                     if let Some(p) = self.tree.get(i) {
-                        self.go(p.clone())
+                        self.go(p.clone());
+                        focus(self.c[TREE])
                     }
                 }
                 Event::Expand(i, id) => self.expand(i, id),
-                Event::Down(x) => {
-                    if (self.dip(x) - self.layout.tree).abs() < 7 {
-                        self.split = true;
-                        SetCapture(self.h);
+                Event::Width(x) => {
+                    let width = self.dip(rect(self.h).right);
+                    let pane = if self.layout.preview && width > 740 {
+                        220
+                    } else {
+                        0
+                    };
+                    let value = x
+                        .map_or(Layout::default().tree, |n| self.dip(n))
+                        .clamp(100, divider::limit(width, pane));
+                    if value != self.layout.tree {
+                        self.layout.tree = value;
+                        self.arrange();
                     }
                 }
-                Event::Motion(x) => {
-                    if self.split {
-                        self.layout.tree = self
-                            .dip(x)
-                            .clamp(100, (self.dip(rect(self.h).right) / 2).max(100));
-                        self.arrange()
-                    } else if !self.drag.is_empty() {
+                Event::Motion => {
+                    if !self.drag.is_empty() {
                         SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                         set(
                             self.c[STATUS],
@@ -1884,7 +1919,7 @@ impl Drop for App {
 fn release(apps: &mut [App], i: usize) {
     unsafe {
         ReleaseCapture();
-        apps[i].split = false;
+
         let pt = pos();
         if let Some(from) = apps[i].moving.take() {
             let to = hit(apps[i].c[TABS], pt) as usize;
@@ -2053,13 +2088,31 @@ pub fn run() {
                     _ => {
                         let settings = matches!(
                             &e,
-                            Event::Cmd(PREFERENCES | ADD_QUICK | TOGGLE) | Event::Custom(_)
-                        );
+                            Event::Cmd(PREFERENCES | ADD_QUICK | TOGGLE | STAR)
+                                | Event::Custom(_)
+                                | Event::Favourite(_)
+                        ) || matches!(&e,Event::Go(i) if *i==(-2isize) as usize);
                         apps[i].event(e);
                         if settings && apps.len() > 1 {
                             let pref = apps[i].cfg.preferences.clone();
                             let shortcuts = apps[i].cfg.shortcuts.clone();
+                            let favourites = apps[i].cfg.favourites.clone();
                             for (j, a) in apps.iter_mut().enumerate() {
+                                if i != j && a.cfg.favourites != favourites {
+                                    let same_paths = a
+                                        .cfg
+                                        .favourites
+                                        .iter()
+                                        .map(|q| &q.path)
+                                        .eq(favourites.iter().map(|q| &q.path));
+                                    a.cfg.favourites = favourites.clone();
+                                    if same_paths {
+                                        a.tree_images()
+                                    } else {
+                                        a.roots()
+                                    }
+                                    a.save(false);
+                                }
                                 if i != j
                                     && (a.cfg.preferences != pref || a.cfg.shortcuts != shortcuts)
                                 {
@@ -2175,7 +2228,7 @@ unsafe extern "system" fn strip(
                 ""
             };
             if i == 4 && r.right - r.left < scale(95) {
-                wide(format!("☁{arrow}"))
+                wide(arrow.trim())
             } else {
                 wide(format!("{}{arrow}", TITLES.get(i).unwrap_or(&"")))
             }
@@ -2199,6 +2252,18 @@ unsafe extern "system" fn strip(
             let edge = CreateSolidBrush(if v.dark { 0x454240 } else { 0xe0dfdb });
             FillRect(dc, &line, edge);
             DeleteObject(edge);
+        }
+        if !tabs && i == 4 && r.right - r.left < scale(95) {
+            let arrow = sort % 10 == 5;
+            let mut cloud_rect = r;
+            if arrow {
+                cloud_rect.right -= scale(11);
+            }
+            v.icons.clouds.draw_cloud(dc, cloud_rect, v.dark);
+            if !arrow {
+                continue;
+            }
+            r.left = r.right - scale(23);
         }
         SetTextColor(dc, if v.dark { 0xf1f0ec } else { 0x35302b });
         r.left += scale(6);
@@ -2362,12 +2427,68 @@ fn tabs_and_transfers() {
         let child = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_CHILD as _, root);
         assert_ne!(child, 0);
         let mut item = TVITEMW {
-            mask: TVIF_PARAM,
+            mask: TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
             hItem: child,
             ..Default::default()
         };
         send(a.c[TREE], TVM_GETITEMW, 0, &mut item as *mut _ as _);
         assert_eq!(a.tree[item.lParam as usize], other);
+        assert_eq!(
+            (item.iImage, item.iSelectedImage),
+            (tree::FIRST_FAV, tree::FIRST_FAV)
+        );
+        std::fs::create_dir(other.join("Nested")).unwrap();
+        assert_ne!(send(a.c[TREE], TVM_EXPAND, TVE_EXPAND as _, child), 0);
+        let start = Instant::now();
+        while !a.tree.contains(&other.join("Nested")) {
+            settle(&mut a);
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "waiting for nested folders"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let nested = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_CHILD as _, child);
+        assert_eq!(
+            send(a.c[TREE], TVM_GETNEXTITEM, TVGN_NEXTVISIBLE as _, child),
+            nested
+        );
+        item.hItem = nested;
+        assert_ne!(
+            send(a.c[TREE], TVM_GETITEMW, 0, &mut item as *mut _ as _),
+            0
+        );
+        assert_eq!(a.tree[item.lParam as usize], other.join("Nested"));
+        assert_eq!(
+            (item.iImage, item.iSelectedImage),
+            (tree::FOLDER, tree::FOLDER)
+        );
+        let before = a.cfg.shortcuts.clone();
+        send(a.c[TREE], TVM_SELECTITEM, TVGN_CARET as _, child);
+        let (i, mut anchor) = a.favourite_at(None).unwrap();
+        assert_eq!(i, 0);
+        anchor.y -= 4;
+        assert_eq!(a.favourite_at(Some(anchor)).unwrap().0, 0);
+        a.apply_link(i, true, 107);
+        a.apply_link(i, true, 202);
+        assert_eq!(a.cfg.favourites[i].icon, 7);
+        assert_eq!(a.cfg.favourites[i].color, 0x989008);
+        assert_eq!(a.cfg.shortcuts, before);
+        assert_eq!(
+            ImageList_GetImageCount(a.tree_art.handle),
+            tree::FIRST_FAV + 1
+        );
+        assert_eq!(send(a.c[TREE], TVM_GETNEXTITEM, TVGN_CARET as _, 0), child);
+        let folders = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_NEXT as _, root);
+        item.hItem = send(a.c[TREE], TVM_GETNEXTITEM, TVGN_CHILD as _, folders);
+        assert_ne!(
+            send(a.c[TREE], TVM_GETITEMW, 0, &mut item as *mut _ as _),
+            0
+        );
+        assert_eq!(
+            (item.iImage, item.iSelectedImage),
+            (tree::FOLDER, tree::FOLDER)
+        );
         let n = a.quick.len();
         a.command(ADD_QUICK);
         assert_eq!(a.quick.len(), n + 1);

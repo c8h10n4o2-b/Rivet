@@ -5,7 +5,7 @@ pub(super) const ADD_QUICK: usize = 30;
 pub(super) const OVERFLOW: usize = 31;
 pub(super) const PREFERENCES: usize = 66;
 pub(super) const TOGGLE: usize = 67;
-const SYMBOLS: [(&str, &str); 14] = [
+pub(super) const SYMBOLS: [(&str, &str); 14] = [
     ("Folder", "\u{e8b7}"),
     ("Home", "\u{e80f}"),
     ("Desktop", "\u{e7f4}"),
@@ -289,12 +289,13 @@ impl App {
                 1,
             )
         };
-        let tree = self.layout.tree.min((w / 2).max(100));
+
         let pane = if self.layout.preview && w > 740 {
             220
         } else {
             0
         };
+        let tree = self.layout.tree.min(divider::limit(w, pane));
         let p = &self.cfg.preferences;
         let row = (p.size + 10).max(self.line + 8).max(28);
         let step = (p.size + 14).max(32);
@@ -339,7 +340,14 @@ impl App {
         let top = sy + row + if p.quick { row + 6 } else { 5 };
         let bottom = h - self.line - 7;
         place(TREE, 0, top, tree, bottom - top);
-        place(LIST, tree + 5, top, w - tree - 5 - pane, bottom - top);
+        place(DIVIDER, tree, top, divider::WIDTH, bottom - top);
+        place(
+            LIST,
+            tree + divider::WIDTH,
+            top,
+            w - tree - divider::WIDTH - pane,
+            bottom - top,
+        );
         show(self.c[PREVIEW], pane > 0);
         place(
             PREVIEW,
@@ -400,8 +408,16 @@ impl App {
         }
     }
     pub(super) fn customise(&mut self, i: usize) {
+        self.edit_link(i, false, pos())
+    }
+    pub(super) fn edit_link(&mut self, i: usize, favourite: bool, p: POINT) {
         unsafe {
-            let Some(q) = self.cfg.shortcuts.get(i) else {
+            let links = if favourite {
+                &self.cfg.favourites
+            } else {
+                &self.cfg.shortcuts
+            };
+            let Some(q) = links.get(i) else {
                 return;
             };
             let menu = CreatePopupMenu();
@@ -433,20 +449,37 @@ impl App {
             AppendMenuW(menu, 0, 1, w!("Open in new tab"));
             AppendMenuW(menu, MF_POPUP, icons as _, w!("Icon"));
             AppendMenuW(menu, MF_POPUP, colors as _, w!("Colour"));
-            AppendMenuW(menu, if i == 0 { MF_GRAYED } else { 0 }, 2, w!("Move left"));
             AppendMenuW(
                 menu,
-                if i + 1 == self.cfg.shortcuts.len() {
-                    MF_GRAYED
+                if i == 0 { MF_GRAYED } else { 0 },
+                2,
+                if favourite {
+                    w!("Move up")
                 } else {
-                    0
+                    w!("Move left")
                 },
+            );
+            AppendMenuW(
+                menu,
+                if i + 1 == links.len() { MF_GRAYED } else { 0 },
                 3,
-                w!("Move right"),
+                if favourite {
+                    w!("Move down")
+                } else {
+                    w!("Move right")
+                },
             );
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            AppendMenuW(menu, 0, 4, w!("Remove from Quick Launch"));
-            let p = pos();
+            AppendMenuW(
+                menu,
+                0,
+                4,
+                if favourite {
+                    w!("Remove from Favourites")
+                } else {
+                    w!("Remove from Quick Launch")
+                },
+            );
             let action = TrackPopupMenu(
                 menu,
                 TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -457,7 +490,19 @@ impl App {
                 null(),
             );
             DestroyMenu(menu);
-            let qs = &mut self.cfg.shortcuts;
+            self.apply_link(i, favourite, action)
+        }
+    }
+    pub(super) fn apply_link(&mut self, i: usize, favourite: bool, action: i32) {
+        unsafe {
+            let qs = if favourite {
+                &mut self.cfg.favourites
+            } else {
+                &mut self.cfg.shortcuts
+            };
+            if i >= qs.len() {
+                return;
+            }
             match action {
                 1 => {
                     let tab = Tab::new(qs[i].path.clone());
@@ -484,11 +529,22 @@ impl App {
                     }
                     qs[i].color = choice.rgbResult;
                 }
-                100..=199 => qs[i].icon = action as usize - 100,
+                100..=199 if action as usize - 100 < SYMBOLS.len() => {
+                    qs[i].icon = action as usize - 100
+                }
                 200..=207 => qs[i].color = COLOURS[action as usize - 200].1,
                 _ => return,
             }
-            self.quick_changed()
+            if favourite {
+                if matches!(action, 2..=4) {
+                    self.roots()
+                } else {
+                    self.tree_images()
+                }
+                self.save(false);
+            } else {
+                self.quick_changed()
+            }
         }
     }
 }

@@ -88,6 +88,22 @@ try{
   Assert-Result ([Probe]::Text($address) -eq $step[2]) "Mouse navigation over control $($step[0])"
  }
  Send-RivetCmd $h 49
+ # Select the synthetic favourite and drive the native popup using its keyboard menu.
+ $tree=[Probe]::GetDlgItem($h,25)
+ $root=[Probe]::SendMessage($tree,4362,0,0)
+ $fav=[Probe]::SendMessage($tree,4362,4,$root)
+ Assert-Result ($fav -ne 0) 'Favourite missing from the sidebar'
+ [void][Probe]::SendMessage($tree,4363,9,$fav)
+ foreach($letter in 73,67){
+  [void][Probe]::PostMessage($tree,256,93,0)
+  Start-Sleep -Milliseconds 200
+  # Icon then Colour. Home + Down selects Home and Blue respectively.
+  foreach($key in $letter,36,40,13){
+   [void][Probe]::PostMessage($h,256,$key,0)
+   Start-Sleep -Milliseconds 90
+  }
+  [void][Probe]::PostMessage($h,31,0,0)
+ }
  Send-RivetCmd $h 30
  Assert-Result ([Probe]::GetDlgItem($h,1005) -ne 0) 'Missing Quick Launch button'
  Send-RivetCmd $h 66
@@ -97,7 +113,21 @@ try{
  Send-RivetCmd $dialog 1
  $saved=Get-Content "$base\rivet.json" -Raw | ConvertFrom-Json
  Assert-Result ($saved.preferences.size -eq 32 -and $saved.shortcuts.Count -eq 6 -and $saved.favourites.Count -eq 1) 'Preferences not saved'
+ Assert-Result ($saved.favourites[0].icon -eq 1 -and $saved.favourites[0].color -eq 0xdc8439) 'Favourite appearance not saved'
+ Assert-Result ($saved.shortcuts[5].icon -eq 0) 'Favourite changed the pinned shortcut'
  [void][Probe]::MoveWindow($h,120,90,936,612,$true)
+ Start-Sleep -Milliseconds 125
+ $divider=[Probe]::GetDlgItem($h,32)
+ function Get-TreeWidth{[int]((Get-RivetRect ([Probe]::GetDlgItem($h,25))).Split(',')[2])}
+ $initialWidth=Get-TreeWidth
+ Assert-Result ($divider -ne 0) 'Missing folder browser divider'
+ [void][Probe]::PostMessage($divider,513,1,655364)
+ [void][Probe]::PostMessage($divider,512,1,655494)
+ Start-Sleep -Milliseconds 125
+ [void][Probe]::PostMessage($divider,514,0,655364)
+ Start-Sleep -Milliseconds 125
+ $dragWidth=Get-TreeWidth
+ Assert-Result ([Math]::Abs($dragWidth-$initialWidth-130) -le 1) "Divider drag $initialWidth -> $dragWidth"
  Send-RivetCmd $h 44
  Send-RivetCmd $h 45
  Send-RivetCmd $h 17
@@ -110,6 +140,11 @@ try{
  Close-RivetTest
  Start-RivetTest ''
  Assert-Result ((Get-RivetRect $h) -eq '120,90,936,612') 'Geometry mismatch'
+ Assert-Result ((Get-TreeWidth) -eq $dragWidth) 'Folder width lost on restart'
+ [void][Probe]::PostMessage([Probe]::GetDlgItem($h,32),515,1,655364)
+ Start-Sleep -Milliseconds 125
+ Assert-Result ((Get-TreeWidth) -eq $initialWidth) 'Double-click did not reset folder width'
+ "Folder browser drag, restore and reset $initialWidth -> $dragWidth -> $(Get-TreeWidth)"
  Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($h,23),4868,0,0) -eq 2) 'Tab count mismatch'
  Assert-Result ([Probe]::GetDlgItem($h,1005) -ne 0) 'Shortcut not restored'
  Send-RivetCmd $h 66
@@ -124,6 +159,8 @@ try{
  Close-RivetTest
  Start-RivetTest ''
  Assert-Result ([Probe]::IsZoomed($h)) 'Maximised state lost'
+ $restored=Get-Content "$base\rivet.json" -Raw | ConvertFrom-Json
+ Assert-Result ($restored.favourites[0].icon -eq 1 -and $restored.favourites[0].color -eq 0xdc8439) 'Favourite appearance lost on restart'
  [void][Probe]::ShowWindow($h,9)
  Close-RivetTest
  foreach($i in 1..5){

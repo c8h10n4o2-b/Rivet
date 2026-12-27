@@ -62,6 +62,7 @@ struct Entries {
     base: Option<i32>,
 }
 pub struct Types {
+    pub clouds: crate::art::Images,
     tx: SyncSender<String>,
     rx: Receiver<Icon>,
     data: RefCell<Entries>,
@@ -83,6 +84,7 @@ impl Default for Types {
             }
         });
         Self {
+            clouds: Default::default(),
             tx: request,
             rx,
             data: RefCell::new(Entries {
@@ -148,6 +150,7 @@ impl Types {
         }
     }
     pub fn attach(&mut self, list: HWND, px: i32) {
+        self.clouds = crate::art::Images::clouds((px * 22 + 8) / 16);
         unsafe {
             let images = ImageList_Create(px, px, ILC_COLOR32 | ILC_MASK, (LIMIT + 2) as _, 8);
             if images != 0 {
@@ -218,7 +221,18 @@ pub unsafe fn badge(dc: HDC, mut r: RECT, kind: &str) {
     RestoreDC(dc, s);
     DeleteObject(font);
 }
-pub unsafe fn availability(dc: HDC, r: RECT, status: &str, dark: bool, dpi: i32) {
+unsafe fn availability(
+    clouds: &crate::art::Images,
+    dc: HDC,
+    r: RECT,
+    status: &str,
+    dark: bool,
+    dpi: i32,
+) {
+    if status == "Online only" {
+        clouds.draw_cloud(dc, r, dark);
+        return;
+    }
     if status.is_empty() || r.right - r.left < 10 {
         return;
     }
@@ -229,13 +243,7 @@ pub unsafe fn availability(dc: HDC, r: RECT, status: &str, dark: bool, dpi: i32)
     let unit = |n: i32| (n * dpi + 48) / 96;
     let radius = unit(7).min((r.bottom - r.top) / 2 - 1).max(4);
     let pinned = status == "Pinned";
-    let cloud = status == "Online only";
-    let color = match (cloud, dark, pinned) {
-        (true, true, _) => 0xffc276,
-        (true, false, _) => 0xb56900,
-        (_, true, false) => 0x89d575,
-        _ => 0x398424,
-    };
+    let color = if dark && !pinned { 0x89d575 } else { 0x398424 };
     let pen = CreatePen(PS_SOLID, unit(1).max(1), color);
     let brush = CreateSolidBrush(color);
     SelectObject(dc, pen);
@@ -247,29 +255,7 @@ pub unsafe fn availability(dc: HDC, r: RECT, status: &str, dark: bool, dpi: i32)
             GetStockObject(HOLLOW_BRUSH)
         },
     );
-    if cloud {
-        // A single outline avoids overlapping strokes at 100% DPI.
-        let coords = [
-            (-5, 5),
-            (-10, 5),
-            (-10, -2),
-            (-6, -2),
-            (-6, -9),
-            (4, -9),
-            (5, -4),
-            (11, -4),
-            (11, 5),
-            (6, 5),
-            (2, 5),
-            (-2, 5),
-            (-5, 5),
-        ];
-        let points = coords.map(|(a, b)| POINT {
-            x: x + a * radius / 8,
-            y: y + b * radius / 8,
-        });
-        PolyBezier(dc, points.as_ptr(), points.len() as _);
-    } else {
+    {
         Ellipse(dc, x - radius, y - radius, x + radius + 1, y + radius + 1);
         let tick = CreatePen(PS_SOLID, unit(2), if pinned { 0xffffff } else { color });
         SelectObject(dc, tick);
@@ -302,7 +288,14 @@ pub unsafe fn draw(
                         ..Default::default()
                     };
                     if SendMessageW(list, LVM_GETSUBITEMRECT, i, &mut r as *mut _ as _) != 0 {
-                        availability(d.hdc, r, row.cloud, dark, GetDpiForWindow(list) as _)
+                        availability(
+                            &view.clouds,
+                            d.hdc,
+                            r,
+                            row.cloud,
+                            dark,
+                            GetDpiForWindow(list) as _,
+                        )
                     }
                 }
                 if view.fallback(row) {

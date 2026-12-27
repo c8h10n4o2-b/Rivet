@@ -173,13 +173,13 @@ pub struct Config {
     pub active: usize,
     pub defaults: Vec<Tab>,
     pub default_active: usize,
-    pub favourites: Vec<Tab>,
+    pub favourites: Vec<Shortcut>,
     pub theme: u8,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             preferences: Preferences::default(),
             shortcuts: standard_shortcuts(),
             layout: Layout::default(),
@@ -210,7 +210,10 @@ impl Config {
         }
         s.active = s.active.min(s.tabs.len() - 1);
         s.preferences.sanitise();
-        for q in &mut s.shortcuts {
+        for q in s.shortcuts.iter_mut().chain(&mut s.favourites) {
+            if q.title.is_empty() {
+                q.title = label(&q.path)
+            }
             q.color &= 0xffffff;
         }
         let l = &mut s.layout;
@@ -218,8 +221,8 @@ impl Config {
             l.columns[4] = 44;
             l.column_px[4] = (44 * l.source_dpi.clamp(0, 960) + 48) / 96;
         }
-        s.version = s.version.max(2);
-        l.tree = l.tree.clamp(90, 1400);
+        s.version = s.version.max(3);
+        l.tree = l.tree.clamp(100, 16000);
         l.sort = l.sort.min(5);
         l.columns = l.columns.map(|v| v.clamp(0, 4000));
         l.columns[0] = l.columns[0].max(90);
@@ -324,6 +327,8 @@ mod tests {
         original.layout.columns[4] = 120;
         original.layout.source_dpi = 144;
         let mut data = serde_json::to_value(original).unwrap();
+        let favourite = home().join("Studio");
+        data["favourites"] = serde_json::to_value(vec![Tab::new(favourite.clone())]).unwrap();
         for key in ["preferences", "shortcuts", "version"] {
             data.as_object_mut().unwrap().remove(key);
         }
@@ -338,6 +343,9 @@ mod tests {
         assert_eq!(s.layout.columns[4], 44);
         assert_eq!(s.layout.column_px[4], 66);
         assert_eq!(s.shortcuts.len(), 5);
+        assert_eq!(s.favourites, vec![Shortcut::folder(favourite)]);
+        s.favourites[0].icon = 4;
+        s.favourites[0].color = 0x445566;
         s.shortcuts[0].icon = 7;
         s.shortcuts[0].color = 0x654321;
         s.preferences.size = 32;
@@ -351,6 +359,7 @@ mod tests {
         assert_eq!(restored.layout.columns[4], 120);
         assert_eq!(s.preferences, restored.preferences);
         assert_eq!(s.shortcuts, restored.shortcuts);
+        assert_eq!(s.favourites, restored.favourites);
         fs::remove_file(p).unwrap()
     }
     #[test]
@@ -431,9 +440,18 @@ impl Preferences {
 pub struct Shortcut {
     #[serde(with = "path16")]
     pub path: PathBuf,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub icon: usize,
+    #[serde(default = "brass")]
     pub color: u32,
+    // v0.2 reads favourites as pinned/unpinned tabs. Keep its required field.
+    #[serde(default, rename = "pin")]
+    legacy_pin: bool,
+}
+fn brass() -> u32 {
+    0x29a1dc
 }
 impl Shortcut {
     pub fn folder(path: PathBuf) -> Self {
@@ -441,7 +459,8 @@ impl Shortcut {
             title: label(&path),
             path,
             icon: 0,
-            color: 0x29a1dc,
+            color: brass(),
+            legacy_pin: false,
         }
     }
 }
@@ -452,6 +471,7 @@ pub fn standard_shortcuts() -> Vec<Shortcut> {
         path: home(),
         icon: 1,
         color: 0x3797cb,
+        legacy_pin: false,
     }];
     for (name, id, icon, color) in [
         ("Desktop", FOLDERID_Desktop, 2, 0xcf8e3c),
@@ -471,6 +491,7 @@ pub fn standard_shortcuts() -> Vec<Shortcut> {
         .unwrap_or_else(|| home().join(name));
         v.push(Shortcut {
             title: name.into(),
+            legacy_pin: false,
             path,
             icon,
             color,
