@@ -1,6 +1,12 @@
-# Rivet 0.7.1
+# Rivet 0.7.2
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
+
+## Network addresses
+
+Press **Ctrl+L**, type `\\server` or `\\server\` and press **Enter** to browse visible disk shares. Type part of a share name in the search box to filter the list. Double-click a share to open it. **Alt+Up** at a share root returns to the server. To search inside files or across subfolders, open a share first.
+
+If Windows blocks share listing or the share is hidden, enter the full path directly, for example `\\server\share\folder`. Rivet uses your Windows session and shows listing errors in the status bar. While viewing a server, use **Ctrl+Shift+C** to copy a selected share's path.
 
 ## Start here
 

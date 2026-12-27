@@ -42,6 +42,7 @@ pub fn home() -> PathBuf {
 }
 pub fn label(p: &Path) -> String {
     p.file_name()
+        .or_else(|| crate::network::share(p).map(|(_, name)| name))
         .unwrap_or(p.as_os_str())
         .to_string_lossy()
         .into_owned()
@@ -54,7 +55,7 @@ mod path16 {
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PathBuf, D::Error> {
         let v = Vec::<u16>::deserialize(d)?;
         let p = PathBuf::from(OsString::from_wide(&v));
-        if v.contains(&0) || !p.is_absolute() {
+        if v.contains(&0) || (!p.is_absolute() && crate::network::server(&p).is_none()) {
             return Err(serde::de::Error::custom("Invalid path"));
         }
         Ok(p)

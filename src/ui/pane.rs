@@ -100,20 +100,24 @@ impl App {
                     }
                 })
                 .unwrap_or_default();
-            format!(
-                "{}\r\n{}    {}{}\r\nModified    {}\r\n{}{}",
-                row.name,
-                row.kind,
-                row.cell(1),
-                dimensions,
-                row.date,
-                if row.cloud.is_empty() {
-                    String::new()
-                } else {
-                    format!("{}\r\n", row.cloud)
-                },
-                row.cell(5)
-            )
+            if crate::network::share(&row.path).is_some() {
+                format!("{}\r\nNetwork share\r\n{}", row.name, row.path.display())
+            } else {
+                format!(
+                    "{}\r\n{}    {}{}\r\nModified    {}\r\n{}{}",
+                    row.name,
+                    row.kind,
+                    row.cell(1),
+                    dimensions,
+                    row.date,
+                    if row.cloud.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}\r\n", row.cloud)
+                    },
+                    row.cell(5)
+                )
+            }
         } else if !indices.is_empty() {
             format!("{} selected\r\n{}", indices.len(), search::bytes(sum))
         } else {

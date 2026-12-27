@@ -198,10 +198,13 @@ fn execute(
     let Some(p) = files.first() else {
         return Err("Select an item first".into());
     };
-    if files
-        .iter()
-        .any(|f| !f.is_absolute() || f.file_name().is_none())
-    {
+    // A share root is a valid destination for New Folder, never a source
+    // item to rename, move or recycle.
+    if files.iter().any(|f| {
+        !f.is_absolute()
+            || (f.file_name().is_none()
+                && !(matches!(action, Action::New(_)) && crate::network::share(f).is_some()))
+    }) {
         return Err("Expected absolute item paths".into());
     }
     let w = wide(p);

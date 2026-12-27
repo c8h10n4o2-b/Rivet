@@ -14,6 +14,7 @@ mod views;
 use crate::{
     clipboard,
     model::*,
+    network,
     ops::{self, Action},
     search::{self, Rows, Stop, Update},
 };
@@ -1017,7 +1018,17 @@ impl App {
         let t = self.tab();
         set(self.c[ADDR], &t.path);
         set(self.c[QUERY], &t.query);
-        set(self.c[MODE], if t.recursive { "Subtree" } else { "Folder" });
+        let server = network::server(&t.path).is_some();
+        set(
+            self.c[MODE],
+            if server {
+                "Shares"
+            } else if t.recursive {
+                "Subtree"
+            } else {
+                "Folder"
+            },
+        );
         set(
             self.h,
             format!(
@@ -1031,6 +1042,8 @@ impl App {
             ),
         );
         unsafe {
+            EnableWindow(self.c[MODE], (!server) as _);
+            EnableWindow(self.c[UP], (!server) as _);
             EnableWindow(self.c[BACK], (!t.back.is_empty()) as _);
             EnableWindow(self.c[NEXT], (!t.next.is_empty()) as _);
         }
@@ -1062,7 +1075,12 @@ impl App {
         self.indexed = false;
         self.scanning = false;
         self.start = Instant::now();
-        self.info = "Reading…".into();
+        self.info = if network::server(&self.tab().path).is_some() {
+            "Reading network shares…  ·  Esc to stop"
+        } else {
+            "Reading…"
+        }
+        .into();
         unsafe {
             let header = send(self.c[LIST], LVM_GETHEADER, 0, 0) as H;
             SetPropW(
@@ -1077,11 +1095,12 @@ impl App {
         self.count(true);
         set(self.c[PREVIEW], "");
         let t = self.tab();
-        let cache = if t.recursive && !t.query.trim().is_empty() {
-            None
-        } else {
-            self.cache.clone()
-        };
+        let cache =
+            if network::server(&t.path).is_none() && t.recursive && !t.query.trim().is_empty() {
+                None
+            } else {
+                self.cache.clone()
+            };
         let handle = self.h as usize;
         self.job = Some(search::start_notifying(
             t.path.clone(),
@@ -1284,6 +1303,10 @@ impl App {
         if files.is_empty() {
             return;
         }
+        if network::server(&dest).is_some() {
+            error(self.h, "Open a network share before transferring files.");
+            return;
+        }
         if files.iter().any(|f| dest.starts_with(f)) {
             error(self.h, "Choose a destination outside the source folder.");
             return;
@@ -1353,12 +1376,7 @@ impl App {
             if p.as_os_str().is_empty() {
                 return;
             }
-            let p = if p.is_absolute() {
-                p
-            } else {
-                self.tab().path.join(p)
-            };
-            match std::path::absolute(&p) {
+            match network::resolve(Some(&self.tab().path), &p) {
                 Ok(p) => self.go(p),
                 Err(e) => error(self.h, e),
             }
@@ -1371,6 +1389,12 @@ impl App {
             let mut items: Vec<(usize, String, bool)> = vec![];
             let mut add = |id, title: &str, check| items.push((id, title.into(), check));
             match which {
+                ITEMS if network::server(&self.tab().path).is_some() => {
+                    add(OPEN, "Open\tEnter", false);
+                    add(NEWTAB, "Open share in new tab", false);
+                    add(PATH, "Copy path\tCtrl+Shift+C", false);
+                    add(REFRESH, "Refresh\tF5", false);
+                }
                 ITEMS => {
                     for (id, s) in [
                         (OPEN, "Open\tEnter"),
@@ -1563,8 +1587,8 @@ impl App {
             }
             EXIT => push(h, Event::Close),
             UP => {
-                if let Some(parent) = p.parent() {
-                    self.go(parent.into())
+                if let Some(parent) = network::parent(&p) {
+                    self.go(parent)
                 }
             }
             BACK | NEXT => {
@@ -1574,6 +1598,13 @@ impl App {
             REFRESH => {
                 self.roots();
                 self.navigate()
+            }
+            MODE | PASTE | CUT | COPY | DELETE | RENAME | MKDIR | WITH | PROP
+                if network::server(&p).is_some() =>
+            {
+                self.info =
+                    "Open a share to work with files. Ctrl+Shift+C copies a share path.".into();
+                self.status()
             }
             MODE => {
                 self.tab_mut().recursive = !self.tab().recursive;
@@ -1964,7 +1995,7 @@ impl App {
                         )
                     }
                 }
-                Event::Drag => {
+                Event::Drag if network::server(&self.tab().path).is_none() => {
                     self.drag = self.files();
                     if !self.drag.is_empty() {
                         SetCapture(self.h);
@@ -2086,7 +2117,7 @@ pub fn run() {
         for s in std::env::args_os().skip(1) {
             if s == "--portable" {
                 portable = true
-            } else if let Ok(p) = std::path::absolute(s) {
+            } else if let Ok(p) = network::resolve(None, s.as_ref()) {
                 arg = Some(p)
             }
         }
@@ -2660,6 +2691,54 @@ fn tabs_and_transfers() {
         a.command(ADD_QUICK);
         assert_eq!(a.quick.len(), n);
         assert_eq!(a.cfg.favourites.len(), 1);
+        // Exercise address Enter, filtering and share navigation entirely offline.
+        let address = a.c[ADDR];
+        let host = r"\\rivet-test.invalid\";
+        let share = r"\\rivet-test.invalid\Shared files";
+        set(address, host);
+        assert!(a.dispatch_key(
+            &MSG {
+                hwnd: address,
+                message: WM_KEYDOWN,
+                wParam: VK_RETURN as _,
+                ..Default::default()
+            },
+            false,
+            false,
+            false
+        ));
+        settle(&mut a);
+        assert_eq!(read(address), host);
+        assert_eq!(read(a.c[MODE]), "Shares");
+        assert_eq!(a.view.rows.len(), 2);
+        set(a.c[QUERY], "shared");
+        settle(&mut a);
+        assert_eq!(a.view.rows.len(), 1);
+        assert_eq!(a.view.rows[0].cell(5), host);
+        assert_eq!(a.view.rows[0].path.as_os_str(), share);
+        select(a.c[LIST], 0, LVIS_SELECTED | LVIS_FOCUSED);
+        a.command(OPEN);
+        settle(&mut a);
+        assert_eq!(read(address), share);
+        assert_ne!(read(a.c[MODE]), "Shares");
+        for (id, expected) in [
+            (UP, host),
+            (UP, host),
+            (BACK, share),
+            (NEXT, host),
+            (REFRESH, host),
+        ] {
+            a.command(id);
+            settle(&mut a);
+            assert_eq!(read(address), expected);
+        }
+        set(address, r"\\rivet-test.invalid\Shared files\資料");
+        a.command(APPLY);
+        settle(&mut a);
+        assert_eq!(read(address), r"\\rivet-test.invalid\Shared files\資料");
+        a.command(UP);
+        settle(&mut a);
+        assert_eq!(a.tab().path, std::path::Path::new(share));
     }
     std::fs::remove_dir_all(base).unwrap()
 }

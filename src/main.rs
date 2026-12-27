@@ -5,6 +5,7 @@ mod icons;
 mod index;
 mod media;
 mod model;
+mod network;
 mod office;
 mod ops;
 mod preview;

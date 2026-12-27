@@ -1,4 +1,4 @@
-use crate::model::*;
+use crate::{model::*, network};
 use std::{
     ffi::OsString,
     io,
@@ -48,6 +48,22 @@ fn is_cloud(tag: u32) -> bool {
     tag & 0xffff0fff == 0x9000001a
 }
 impl Row {
+    fn share(parent: &Path, name: OsString) -> Self {
+        let path = parent.join(&name);
+        let name = name.to_string_lossy().into_owned();
+        Self {
+            path,
+            lower: name.to_lowercase(),
+            name,
+            dir: true,
+            size: 0,
+            kind: "Network share".into(),
+            modified: 0,
+            date: String::new(),
+            cloud: "",
+            descend: false,
+        }
+    }
     fn from(parent: &Path, d: &WIN32_FIND_DATAW, name: OsString) -> Self {
         let path = parent.join(&name);
         let name = name.to_string_lossy().into_owned();
@@ -94,12 +110,13 @@ impl Row {
             2 => self.kind.clone(),
             3 => self.date.clone(),
             4 => self.cloud.into(),
-            _ => self
-                .path
-                .parent()
-                .unwrap_or(Path::new(""))
-                .display()
-                .to_string(),
+            _ => match self.path.parent() {
+                Some(dir) => dir.display().to_string(),
+                None => network::parent(&self.path)
+                    .unwrap_or_default()
+                    .display()
+                    .to_string(),
+            },
         }
     }
 }
@@ -149,6 +166,13 @@ fn first(p: &Path, d: &mut WIN32_FIND_DATAW) -> io::Result<Find> {
     unreachable!()
 }
 pub fn list(p: &Path, stop: &AtomicBool, mut f: impl FnMut(Row)) -> io::Result<()> {
+    #[cfg(test)]
+    if p.starts_with(r"\\rivet-test.invalid\Shared files") {
+        return Ok(());
+    }
+    if let Some(host) = network::server(p) {
+        return network::shares(host, stop, |name| f(Row::share(p, name)));
+    }
     let mut d = WIN32_FIND_DATAW::default();
     let h = match first(&p.join("*"), &mut d) {
         Err(e) if e.raw_os_error() == Some(2) => return Ok(()),
@@ -404,7 +428,16 @@ pub fn start_notifying(
                 return;
             }
         };
-        let deep = recursive && !text.trim().is_empty();
+        let server = network::server(&root).is_some();
+        if server && !q.content.is_empty() {
+            let _ = tx.send(Update::Done(
+                vec![],
+                None,
+                "Open a share to search file contents".into(),
+            ));
+            return;
+        }
+        let deep = !server && recursive && !text.trim().is_empty();
         if !q.content.is_empty() {
             indexed(root, q, tx, stop, col, desc);
             return;
@@ -471,7 +504,11 @@ pub fn start_notifying(
                 }) {
                     errors += 1;
                     if errors == 1 {
-                        first_error = format!("{} — {e}", dir.display())
+                        first_error = if server {
+                            e.to_string()
+                        } else {
+                            format!("{} — {e}", dir.display())
+                        }
                     }
                 }
             }
@@ -483,7 +520,18 @@ pub fn start_notifying(
             let _ = tx.send(Update::Batch(rows[sent..].to_vec()));
         }
         sort(&mut rows, col, desc);
-        let mut msg = if deep {
+        let mut msg = if server {
+            if errors > 0 {
+                format!(r"Cannot list shares • {first_error} • Try a full \\server\share path")
+            } else if n == 0 {
+                r"No visible shares • Try a full \\server\share path".into()
+            } else {
+                format!(
+                    "Server • {n} visible share{}",
+                    if n == 1 { "" } else { "s" }
+                )
+            }
+        } else if deep {
             format!("Disk scan • {n} checked")
         } else {
             format!("Folder • {n} items")
@@ -491,7 +539,7 @@ pub fn start_notifying(
         if skipped > 0 {
             msg += &format!(" • {skipped} links skipped")
         }
-        if errors > 0 {
+        if !server && errors > 0 {
             msg += &format!(" • {errors} inaccessible • {first_error}")
         }
         let _ = tx.send(Update::Done(

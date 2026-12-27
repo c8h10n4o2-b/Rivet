@@ -1,3 +1,10 @@
+# Rivet 0.7.2 UNC server navigation
+
+The 1,547,264-byte x64 release passed the Windows UI script, including primary and temporary windows, layout restoration, 20,000 rows and filtering. All icon sizes passed. Rust tests passed 27 of 27 regular cases. The isolated clipboard and standalone benchmark tests stayed skipped.
+
+- Reproduced the drive-prefix error with a bare UNC host. A debug build in an isolated portable profile retained the typed UNC address on Enter, showed the Windows error and navigated Back. Windows returned access denied (5) for both the requested server and localhost in this test session. Successful live share discovery and SMB file operations remain unverified.
+- The native UI test injected synthetic level-1 share records, checked the share list, filtered by name, opened a share and navigated with Up, Back, Forward and Refresh. Other tests covered hidden shares, cancellation, DNS and IPv4 forms, optional trailing separators, long Unicode paths and saved tabs and shortcuts. No network files were modified.
+
 # Rivet 0.7.1 native menus and dropdowns
 
 The 1,535,488-byte x64 release passed 22 regular Rust tests, the native UI and media checks, and the icon test. The isolated clipboard and standalone benchmark tests stayed skipped.
