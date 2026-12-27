@@ -1,0 +1,16 @@
+/.tools/
+/.rivet-git/
+/target/
+/dist/
+/fixtures/
+*.local.*
+*.tmp
+*.pdb
+*.log
+.env*
+**/rivet.json
+*.portable
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
