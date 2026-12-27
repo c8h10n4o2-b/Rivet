@@ -1,3 +1,22 @@
+# Rivet 0.3.0 qualification
+
+The 938,496-byte x64 release passed 14 automated tests and the Windows UI script. Two opt-in cases (live clipboard and standalone worker benchmark) were excluded. All new checks used synthetic folders and isolated settings. The local Rust toolchain lacks Clippy. Formatting and the locked build passed.
+
+- Dragging the separate divider changed the tree from 216 to 346 pixels at 100% scale. The primary window restored 346 after resizing and closing a temporary window. Double-click reset it to 216.
+- The keyboard context menu set a favourite to a blue Home icon. It survived restart and left the matching Quick Launch shortcut unchanged. Tests also covered older settings, pointer hit testing, selected and normal images, and first expansion of a nested folder. Physical right-click and live mixed-monitor transitions were not exercised.
+- Visual checks in light and dark modes showed a teal folder, a purple camera, nested folder icons, the divider grip and matching clouds in the header and online-only row. The row used an offline file attribute. No live sync provider was tested in this pass.
+
+| Release check | Result |
+| --- | --- |
+| Warm startup to ready, five runs | 145, 115, 121, 111 and 176 ms rounded. Median 121 ms |
+| Idle private working set | 2.04 MiB |
+| Idle CPU over five seconds | 0 ms recorded at process timer resolution |
+| 20,000 local files | 57 ms reported by Rivet, 162 ms launch to ready |
+| Cached filter, first / complete | 46 / 61 ms |
+| Recursive wildcard disk scan, first / complete | 110 / 136 ms |
+
+Search times include debounce and polling. This run did not measure Windows Search index latency.
+
 # Rivet 0.2.0 qualification
 
 The 927,232-byte x64 release passed 14 automated tests and the Windows UI qualification script. The two opt-in tests for isolated clipboard access and the standalone worker benchmark were excluded. The UI run used synthetic fixtures on the same Windows 11 environment as the earlier build.

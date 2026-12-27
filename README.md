@@ -1,4 +1,4 @@
-# Rivet 0.2.0
+# Rivet 0.3.0
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
 
@@ -28,13 +28,13 @@ F2 and New Folder use the address field. Press Enter to apply or Escape to cance
 Open **☰ → User Preferences** or press **Ctrl+,**. Choose separate interface and file-list fonts (8–24 pt), including weight and italic styles. Select 16, 20, 24, 28 or 32 logical pixels for toolbar icons. Windows scales these sizes for the display. Reset defaults changes fonts and toolbar preferences and keeps your shortcuts.
 
 - **Quick Launch** is the row directly below the address bar. The folder-plus button pins or unpins the current folder. Right-click a shortcut to change its icon or colour, move it, remove it or open it in a new tab. Choose from 14 symbols, eight preset colours or the Windows colour picker. These settings affect Rivet's shortcuts only. Click the overflow menu to open a hidden shortcut or right-click it to customise one.
-- **Favourites** has its own collapsible group in the tree. Use the star menu to add or remove the current folder. Favourites and Quick Launch are independent.
+- **Favourites** has its own collapsible group in the tree. Use the star menu to add or remove the current folder. Right-click a favourite in the tree or press Shift+F10 on the selected favourite. Choose **Icon** or **Colour**, move it up or down, remove it or open it in a new tab. The same 14 icons, eight colours and custom picker are available here. A favourite can have a different appearance from the same folder on Quick Launch. These choices stay inside Rivet.
 - Mouse buttons 4 and 5 follow the active tab's back and forward history. Use Up for the parent.
-- File-type icons come from Windows associations. Unknown types may retain a generic icon. The compact cloud column shows a blue cloud for online-only files, an outlined green tick for local copies and a filled green tick for pinned items. Blank means no recognised availability flag. Alt+P also shows the text. The icons indicate local availability, not a provider's live sync health.
+- File-type icons come from Windows associations. Unknown types may retain a generic icon. The compact cloud column shows a blue cloud for online-only files, an outlined green tick for local copies and a filled green tick for pinned items. Blank means no recognised availability flag. Alt+P also shows the text. The blue cloud in the column heading identifies Availability. The icons in each row indicate local availability. Provider sync health is separate.
 
 ## Layout
 
-Drag the divider, resize or reorder the column headers, and use the menu to toggle individual columns. Choose **Save as Default Layout** then **Lock default layout** to keep those dimensions. **Restore last tabs** remains independent. With restoration off, startup uses the explicitly saved tabs or Home. A pinned tab resists normal closure. Tab paths and pins persist, while queries, history and closed tabs are in memory. Ctrl+N windows cannot save over the primary session.
+Drag the dotted vertical grip between the folder browser and file list to resize the tree. Double-click the divider to reset it to 216 logical pixels. The current width is saved when you close the primary window unless the default layout is locked. Resize or reorder the column headers and use the menu to toggle individual columns. Choose **Save as Default Layout** then **Lock default layout** to keep those dimensions. **Restore last tabs** remains independent. With restoration off, startup uses the explicitly saved tabs or Home. A pinned tab resists normal closure. Tab paths and pins persist, while queries, history and closed tabs are in memory. Ctrl+N windows cannot save over the primary session.
 
 The appearance command cycles System, Light and Dark. The default settings file is `%LOCALAPPDATA%\Rivet\rivet.json`. For portable settings use `Rivet.exe --portable` or place an empty `Rivet.portable` next to the executable. This writes `rivet.json` beside it. Settings contain local path history for open tabs and favourites. Keep them private. A folder argument starts with that folder.
 
