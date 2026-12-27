@@ -1,5 +1,55 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+#[path = "src/preview_types.rs"]
+mod preview_types;
+
+// Generate the native checkbox grid from the same catalogue as the decoder.
+fn preview_controls() -> String {
+    use preview_types::*;
+    use std::fmt::Write;
+    let mut rc = String::new();
+    let mut y = 19;
+    for (group, types) in GROUPS.iter().enumerate() {
+        let name = [
+            "Microsoft Office",
+            "Images and PDF",
+            "Text and data",
+            "Code and scripts",
+        ][group];
+        writeln!(
+            rc,
+            r#"    CONTROL "{name}", {}, "Button", 0x50010005, 278, {y}, 195, 12"#,
+            heading(group)
+        )
+        .unwrap();
+        y += 15;
+        let office = types == &OFFICE;
+        let cols = if office { 2 } else { 5 };
+        for (i, ext) in types.iter().enumerate() {
+            let row = y + 14 * (i / cols);
+            let x = if office {
+                if i % 2 == 0 {
+                    let app = ["Word", "Excel", "PowerPoint"][i / 2];
+                    writeln!(rc, r#"    LTEXT "{app}", -1, 289, {}, 71, 12"#, row + 1).unwrap();
+                }
+                364 + 68 * (i % 2)
+            } else {
+                289 + 45 * (i % cols)
+            };
+            let width = if office { 66 } else { 45 };
+            writeln!(
+                rc,
+                r#"    CONTROL "{ext}", {}, "Button", 0x50010003, {x}, {row}, {width}, 12"#,
+                item(group, i)
+            )
+            .unwrap();
+        }
+        y += types.len().div_ceil(cols) * 14 + 7;
+    }
+    assert!(y <= 270, "Preview options exceed dialog bounds");
+    rc
+}
+
 // 256 is encoded as zero in an ICO directory entry. Include common fractional
 // DPI sizes so the title bar doesn't need a resampled 32px icon.
 const SIZES: [u32; 10] = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
@@ -77,14 +127,15 @@ fn icon() -> Vec<u8> {
 fn main() {
     println!("cargo:rerun-if-changed=rivet.manifest");
     println!("cargo:rerun-if-changed=preferences.rc");
+    println!("cargo:rerun-if-changed=src/preview_types.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("rivet.ico"), icon()).unwrap();
     fs::copy("rivet.manifest", out.join("rivet.manifest")).unwrap();
     fs::write(
         out.join("rivet.rc"),
-        concat!(
-            "1 24 \"rivet.manifest\"\n101 ICON \"rivet.ico\"\n",
-            include_str!("preferences.rc")
+        format!(
+            "1 24 \"rivet.manifest\"\n101 ICON \"rivet.ico\"\n{}",
+            include_str!("preferences.rc").replace("// PREVIEW_EXTENSIONS", &preview_controls())
         ),
     )
     .unwrap();

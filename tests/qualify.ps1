@@ -114,9 +114,34 @@ try{
  Send-RivetCmd $h 66
  $dialog=[Probe]::Dialog($procR.Id)
  Assert-Result ($dialog -ne 0) 'Preferences missing'
- $office=[Probe]::GetDlgItem($dialog,117)
- Assert-Result ([int][Probe]::SendMessage($office,240,0,0) -eq 1) 'Office preference default'
- [void][Probe]::SendMessage($office,241,0,0)
+ function Click-Type($id) {
+  $control=[Probe]::GetDlgItem($dialog,$id)
+  Assert-Result ($control -ne 0) "Missing preview control $id"
+  [void][Probe]::SendMessage($control,245,0,0)
+ }
+ function Check-Type($id,$expected) {
+  $control=[Probe]::GetDlgItem($dialog,$id)
+  Assert-Result ($control -ne 0 -and [int][Probe]::SendMessage($control,240,0,0) -eq $expected) "Preview control $id expected $expected"
+ }
+ Check-Type 117 1
+ Click-Type 117
+ foreach($id in 300..305){Check-Type $id 0}
+ Check-Type 118 1
+ Click-Type 300
+ Check-Type 117 2
+ Click-Type 117
+ Check-Type 117 1
+ Click-Type 122
+ foreach($id in 117..120){Check-Type $id 0}
+ Click-Type 121
+ foreach($id in 117..120){Check-Type $id 1}
+ Click-Type 123
+ Check-Type 117 0
+ foreach($id in 118..120){Check-Type $id 1}
+ # Exclude JPG independently of JPEG. This must survive a restart.
+ Click-Type 350
+ Check-Type 118 2
+ Check-Type 351 1
  [void][Probe]::SendMessage([Probe]::GetDlgItem($dialog,114),334,4,0)
  Send-RivetCmd $dialog 1
  $saved=Get-Content "$base\rivet.json" -Raw | ConvertFrom-Json
@@ -162,8 +187,40 @@ try{
  Send-RivetCmd $h 48
  Start-Sleep -Milliseconds 450
  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,36)) -eq 'abc') 'Missing text preview'
- [void][Probe]::PostMessage($list,256,36,0)
+ # Check that preference changes from a temporary window affect both panes.
+ Send-RivetCmd $h 40
+ $peer=[Probe]::Find($procR.Id,$h)
+ Assert-Result ($peer -ne 0) 'Missing preview test window'
+ [void][Probe]::PostMessage([Probe]::GetDlgItem($peer,24),256,35,0)
+ Start-Sleep -Milliseconds 520
+ Assert-Result ([Probe]::Text([Probe]::GetDlgItem($peer,36)) -eq 'abc') 'Missing secondary preview'
+ Send-RivetCmd $peer 66
+ $dialog=[Probe]::Dialog($procR.Id)
+ Click-Type 400
+ Send-RivetCmd $dialog 1
+ foreach($window in $h,$peer){
+  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($window,35)) -match 'Preview disabled') 'TXT exclusion not applied'
+  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($window,36)) -eq '') 'Stale text after exclusion'
+ }
+ Send-RivetCmd $h 66
+ $dialog=[Probe]::Dialog($procR.Id)
+ Click-Type 121
+ Send-RivetCmd $dialog 2
+ Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,35)) -match 'Preview disabled') 'Cancel applied unwanted changes'
+ Send-RivetCmd $h 66
+ $dialog=[Probe]::Dialog($procR.Id)
+ Check-Type 400 0
+ Click-Type 400
+ Send-RivetCmd $dialog 1
  Start-Sleep -Milliseconds 350
+ foreach($window in $h,$peer){
+  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($window,36)) -eq 'abc') 'Re-enabling did not resume preview'
+ }
+ [void][Probe]::PostMessage($peer,16,0,0)
+ Start-Sleep -Milliseconds 250
+ "Verified group controls, presets, Cancel and live previews across two windows"
+ [void][Probe]::PostMessage($list,256,36,0)
+ Start-Sleep -Milliseconds 600
  $picture=[Probe]::GetDlgItem($h,35)
  Assert-Result ([Probe]::Text($picture) -match 'Office previews are off') 'Office preference ignored'
  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,27)) -match '0.docx') 'Missing fallback metadata'
@@ -208,7 +265,11 @@ try{
  Assert-Result ($dialog -ne 0) 'Preferences missing after restart'
  $selected=[int][Probe]::SendMessage([Probe]::GetDlgItem($dialog,114),327,0,0)
  Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($dialog,117),240,0,0) -eq 0) 'Office preference lost on restart'
+ Check-Type 350 0
+ Check-Type 351 1
+ Check-Type 118 2
  Send-RivetCmd $dialog 116
+ foreach($id in 117..120){Check-Type $id 1}
  Send-RivetCmd $dialog 1
  Send-RivetCmd $h 48
  $list=[Probe]::GetDlgItem($h,24)

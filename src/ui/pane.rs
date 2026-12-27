@@ -39,10 +39,26 @@ impl App {
             && self.layout.show_content
             && self.pane_space(self.dip(rect(self.h).right)) > 0
             && unsafe { IsIconic(self.h) == 0 };
-        let disabled =
-            row.as_deref().is_some_and(crate::office::supports) && !self.cfg.preferences.office;
+        // Filter before scheduling any worker or opening the selected file.
+        let skip = row.as_deref().filter(|_| content).and_then(|r| {
+            let prefs = &self.cfg.preferences;
+            if r.dir {
+                Some("Folder selected")
+            } else if prefs.previews(&r.kind) {
+                None
+            } else if !prefs.office && crate::office::supports(r) {
+                Some("Office previews are off in User Preferences.")
+            } else if crate::preview_types::GROUPS
+                .iter()
+                .any(|types| types.contains(&r.kind.as_str()))
+            {
+                Some("Preview disabled for this file type in User Preferences.")
+            } else {
+                Some("No preview for this file type.")
+            }
+        });
         self.worker.pane = self.c[PICTURE] as usize;
-        let target = if content && !disabled {
+        let target = if content && skip.is_none() {
             row.clone()
         } else {
             None
@@ -58,8 +74,8 @@ impl App {
         if !self.layout.preview {
             return;
         }
-        if disabled {
-            self.view.note = "Office previews are off in User Preferences.";
+        if let Some(note) = skip {
+            self.view.note = note;
         }
         if row.is_none() {
             self.view.note = if indices.len() > 1 {

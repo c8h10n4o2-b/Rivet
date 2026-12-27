@@ -7,6 +7,7 @@ mod model;
 mod office;
 mod ops;
 mod preview;
+mod preview_types;
 mod search;
 mod ui;
 fn main() {

@@ -340,6 +340,29 @@ mod tests {
         assert_eq!(t.path, Path::new(r"C:\abc"))
     }
     #[test]
+    fn preview_file_type_preferences() {
+        use crate::preview_types::{GROUPS, OFFICE};
+        let mut prefs: Preferences = serde_json::from_str(r#"{"office":false}"#).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for &ext in GROUPS.iter().flat_map(|types| types.iter()) {
+            assert!(seen.insert(ext));
+            assert_eq!(prefs.previews(ext), !OFFICE.contains(&ext));
+        }
+        prefs.office = true;
+        prefs.preview_excluded = vec!["docx".into(), "JPG".into(), "jpg".into(), "exe".into()];
+        prefs.sanitise();
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let restored: Preferences = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.preview_excluded, ["DOCX", "JPG"]);
+        for ext in ["DOCX", "JPG", "EXE", "DOCM", "XLSM", "PPTM", ""] {
+            assert!(!restored.previews(ext));
+        }
+        for ext in ["DOC", "XLSX", "PPTX", "TXT", "JPEG", "PDF", "CSS"] {
+            assert!(restored.previews(ext));
+        }
+    }
+
+    #[test]
     fn legacy_and_personalisation() {
         let p = std::env::temp_dir().join(format!("rivet-prefs-{}.json", std::process::id()));
         let mut original = Config::default();
@@ -430,6 +453,7 @@ pub struct Preferences {
     pub size: i32,
     pub quick: bool,
     pub office: bool,
+    pub preview_excluded: Vec<String>,
 }
 pub const SIZES: [i32; 5] = [16, 20, 24, 28, 32];
 impl Default for Preferences {
@@ -440,11 +464,29 @@ impl Default for Preferences {
             size: 16,
             quick: true,
             office: true,
+            preview_excluded: Vec::new(),
         }
     }
 }
 impl Preferences {
+    pub fn previews(&self, kind: &str) -> bool {
+        use crate::preview_types::{GROUPS, OFFICE};
+        GROUPS.iter().any(|exts| exts.contains(&kind))
+            && (self.office || !OFFICE.contains(&kind))
+            && !self.preview_excluded.iter().any(|x| x == kind)
+    }
+
     pub fn sanitise(&mut self) {
+        for ext in &mut self.preview_excluded {
+            ext.make_ascii_uppercase();
+        }
+        self.preview_excluded.retain(|x| {
+            crate::preview_types::GROUPS
+                .iter()
+                .any(|types| types.contains(&x.as_str()))
+        });
+        self.preview_excluded.sort_unstable();
+        self.preview_excluded.dedup();
         for f in [&mut self.interface, &mut self.list] {
             if f.name.is_empty() || f.name.contains('\0') || f.name.encode_utf16().count() > 31 {
                 f.name = "Segoe UI".into()

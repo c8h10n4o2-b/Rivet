@@ -1,5 +1,64 @@
 use super::*;
+use crate::preview_types::{GROUPS, OFFICE, heading, item};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
+
+unsafe fn checked(h: H, id: i32) -> bool {
+    send(GetDlgItem(h, id), BM_GETCHECK, 0, 0) == 1
+}
+
+unsafe fn update_groups(h: H) {
+    let mut total = 0;
+    let mut enabled = 0;
+    for (group, types) in GROUPS.iter().enumerate() {
+        let count = (0..types.len())
+            .filter(|&i| checked(h, item(group, i)))
+            .count();
+        total += types.len();
+        enabled += count;
+        // BS_3STATE headings reflect the child boxes. A click on a mixed
+        // group selects every member. Clicking a full group clears it.
+        let state = if count == 0 {
+            0
+        } else if count == types.len() {
+            1
+        } else {
+            2
+        };
+        send(GetDlgItem(h, heading(group)), BM_SETCHECK, state, 0);
+    }
+    set(
+        GetDlgItem(h, 124),
+        format!("{enabled} of {total} file types enabled"),
+    );
+}
+
+unsafe fn fill_types(h: H, select: impl Fn(&str) -> bool) {
+    for (group, types) in GROUPS.iter().enumerate() {
+        for (i, ext) in types.iter().enumerate() {
+            send(
+                GetDlgItem(h, item(group, i)),
+                BM_SETCHECK,
+                select(ext) as _,
+                0,
+            );
+        }
+    }
+    update_groups(h);
+}
+
+unsafe fn save_types(h: H, p: &mut Preferences) {
+    p.preview_excluded.clear();
+    for (group, types) in GROUPS.iter().enumerate() {
+        for (i, &ext) in types.iter().enumerate() {
+            if !checked(h, item(group, i)) {
+                p.preview_excluded.push(ext.to_owned());
+            }
+        }
+    }
+    // Keep the v0.5 master switch meaningful when rolling back.
+    p.office = (0..OFFICE.len()).any(|i| checked(h, item(0, i)));
+}
+
 fn logfont(f: &Font, dpi: i32) -> LOGFONTW {
     let mut lf = LOGFONTW {
         lfHeight: -(f.points * dpi + 36) / 72,
@@ -64,7 +123,7 @@ unsafe fn load(h: H, p: &Preferences) {
         0,
     );
     send(GetDlgItem(h, 115), BM_SETCHECK, p.quick as _, 0);
-    send(GetDlgItem(h, 117), BM_SETCHECK, p.office as _, 0);
+    fill_types(h, |ext| p.previews(ext));
 }
 unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     if m == WM_INITDIALOG {
@@ -95,7 +154,7 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
         IDOK => {
             let idx = send(GetDlgItem(h, 114), CB_GETCURSEL, 0, 0) as usize;
             (*p).size = *SIZES.get(idx).unwrap_or(&16);
-            (*p).office = send(GetDlgItem(h, 117), BM_GETCHECK, 0, 0) != 0;
+            save_types(h, &mut *p);
             (*p).quick = send(GetDlgItem(h, 115), BM_GETCHECK, 0, 0) != 0;
             EndDialog(h, 1);
         }
@@ -110,6 +169,18 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
             }
             labels(h, &*p)
         }
+        id @ 117..=120 => {
+            let group = (id - heading(0)) as usize;
+            let state = !checked(h, id);
+            for i in 0..GROUPS[group].len() {
+                send(GetDlgItem(h, item(group, i)), BM_SETCHECK, state as _, 0);
+            }
+            update_groups(h);
+        }
+        121 => fill_types(h, |_| true),
+        122 => fill_types(h, |_| false),
+        123 => fill_types(h, |ext| !OFFICE.contains(&ext)),
+        300..=499 => update_groups(h),
         116 => {
             *p = Preferences::default();
             load(h, &*p);

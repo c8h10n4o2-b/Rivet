@@ -1,4 +1,4 @@
-201 DIALOGEX 0, 0, 270, 234
+201 DIALOGEX 0, 0, 530, 301
 STYLE 0x80C808C8
 CAPTION "User Preferences"
 FONT 9, "Segoe UI"
@@ -15,10 +15,17 @@ BEGIN
     COMBOBOX 114, 71, 93, 100, 96, 0x50210003
     CONTROL "Show Quick Launch", 115, "Button", 0x50010003, 18, 114, 194, 12
     LTEXT "Right-click a shortcut to change its icon or colour.", -1, 18, 130, 234, 12
-    GROUPBOX "Preview pane", -1, 9, 154, 252, 42
-    CONTROL "Use installed Microsoft Office previewers", 117, "Button", 0x50010003, 18, 172, 232, 13
-    PUSHBUTTON "Reset defaults", 116, 10, 207, 74, 17
-    DEFPUSHBUTTON "OK", 1, 146, 207, 54, 17
-    PUSHBUTTON "Cancel", 2, 207, 207, 54, 17
+    GROUPBOX "Preview pane", -1, 9, 154, 252, 110
+    LTEXT "Tick a heading to select a whole group, or choose individual file types. Unticked types show details only.", -1, 18, 169, 232, 25
+    PUSHBUTTON "Select all", 121, 18, 197, 62, 17
+    PUSHBUTTON "Clear all", 122, 85, 197, 62, 17
+    PUSHBUTTON "All except Office", 123, 152, 197, 99, 17
+    LTEXT "Office previews start a separate process. Exclude them for faster browsing.", -1, 18, 222, 232, 24
+    LTEXT "", 124, 18, 248, 232, 12
+    GROUPBOX "Preview file types", -1, 269, 6, 252, 258
+    // PREVIEW_EXTENSIONS
+    PUSHBUTTON "Reset defaults", 116, 10, 274, 74, 17
+    DEFPUSHBUTTON "OK", 1, 406, 274, 54, 17
+    PUSHBUTTON "Cancel", 2, 467, 274, 54, 17
 END
 

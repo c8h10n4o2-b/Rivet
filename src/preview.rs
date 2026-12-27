@@ -77,8 +77,14 @@ impl Worker {
         }
         self.cancel();
         self.current = row;
-        if self.current.is_some() {
-            self.pending = Some(Instant::now() + Duration::from_millis(95))
+        if let Some(row) = self.current.as_deref() {
+            // Avoid starting Office while the user is moving down a list.
+            let delay = if crate::office::supports(row) {
+                450
+            } else {
+                95
+            };
+            self.pending = Some(Instant::now() + Duration::from_millis(delay))
         }
         true
     }
@@ -138,13 +144,12 @@ fn load(row: &Row, stop: &Stop) -> Result<Output, &'static str> {
     if row.cloud == "Online only" {
         return Err(OFFLINE);
     }
-    let image = match row.kind.as_str() {
-        "PDF" | "JPG" | "JPEG" | "JFIF" | "PNG" | "BMP" | "GIF" | "TIF" | "TIFF" => true,
-        "TXT" | "LOG" | "MD" | "CSV" | "TSV" | "JSON" | "XML" | "HTML" | "HTM" | "CSS" | "JS"
-        | "TS" | "INI" | "CFG" | "YAML" | "YML" | "TOML" | "RS" | "PY" | "PS1" | "C" | "H"
-        | "CPP" | "CS" | "JAVA" | "SQL" | "BAT" | "SH" | "SVG" | "SRT" => false,
-        _ => return Err("No preview for this file type."),
-    };
+    use crate::preview_types::{CODE, TEXT, VISUAL};
+    let kind = row.kind.as_str();
+    let image = VISUAL.contains(&kind);
+    if !image && !TEXT.contains(&kind) && !CODE.contains(&kind) {
+        return Err("No preview for this file type.");
+    }
     let path = ext(&row.path);
     let check = |m: fs::Metadata| -> Result<(), &'static str> {
         let a = m.file_attributes();
@@ -468,6 +473,30 @@ mod tests {
         let image = unsafe { decode(&data, &stop) }.unwrap();
         assert_eq!(image.width, 2 * image.height);
         assert!(image.frames[0].iter().any(|c| c & 0xffffff == 0xff0000));
+    }
+
+    #[test]
+    fn office_selection_can_change_before_launch() {
+        let mut worker = Worker::default();
+        let row = Row {
+            path: "synthetic.docx".into(),
+            name: "synthetic.docx".into(),
+            lower: "synthetic.docx".into(),
+            dir: false,
+            size: 1,
+            kind: "DOCX".into(),
+            modified: 0,
+            date: String::new(),
+            cloud: "",
+            descend: false,
+        };
+        let now = Instant::now();
+        worker.select(Some(Arc::new(row)));
+        assert!(worker.pending.unwrap() >= now + Duration::from_millis(450));
+        worker.select(None);
+        assert!(!worker.busy());
+        assert!(worker.poll().is_none());
+        assert!(worker.running.is_none());
     }
 
     #[test]
