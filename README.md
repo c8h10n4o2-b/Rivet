@@ -1,4 +1,4 @@
-# Rivet 0.7.0
+# Rivet 0.7.1
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
 
@@ -57,7 +57,9 @@ Open **☰ → User Preferences** or press **Ctrl+,**. Choose separate interface
 
 Drag the dotted vertical grip between the folder browser and file list to resize the tree. Double-click the divider to reset it to 216 logical pixels. The current width is saved when you close the primary window unless the default layout is locked. Resize or reorder the column headers and use the menu to toggle individual columns. Choose **Save as Default Layout** then **Lock default layout** to keep those dimensions. **Restore last tabs** remains independent. With restoration off, startup uses the explicitly saved tabs or Home. A pinned tab resists normal closure. Tab paths and pins persist, while queries, history and closed tabs are in memory. Ctrl+N windows cannot save over the primary session.
 
-The appearance command cycles System, Light and Dark. The default settings file is `%LOCALAPPDATA%\Rivet\rivet.json`. For portable settings use `Rivet.exe --portable` or place an empty `Rivet.portable` next to the executable. This writes `rivet.json` beside it. Settings contain local path history for open tabs and favourites. Keep them private. A folder argument starts with that folder.
+The **Appearance** command cycles through **System**, **Light** and **Dark** for all windows opened with Ctrl+N. System follows the Windows app colour setting. Context menus, submenus and the User Preferences dropdown follow the same choice. Windows manages its own dialogs, including the font and colour pickers.
+
+The default settings file is `%LOCALAPPDATA%\Rivet\rivet.json`. For portable settings use `Rivet.exe --portable` or place an empty `Rivet.portable` next to the executable. This writes `rivet.json` beside it. Settings contain local path history for open tabs and favourites. Keep them private. A folder argument starts with that folder.
 
 ## Search
 
@@ -83,6 +85,7 @@ cargo build --release --locked
 .\tests\icon.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 .\tests\qualify.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 .\tests\qualify.ps1 -MediaOnly -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
+.\tests\qualify.ps1 -ThemeOnly -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 git log --oneline
 ```
 

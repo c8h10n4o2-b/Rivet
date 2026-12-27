@@ -1,3 +1,10 @@
+# Rivet 0.7.1 native menus and dropdowns
+
+The 1,535,488-byte x64 release passed 22 regular Rust tests, the native UI and media checks, and the icon test. The isolated clipboard and standalone benchmark tests stayed skipped.
+
+- The new -ThemeOnly test passed 37 rendered-colour checks on Windows 11. It opened the main, View, Show, Favourites, file and tab menus, User Preferences and the icon size dropdown. It cycled System → Light → Dark → System in one process, sent settings and theme notifications and tested both directions across two windows. Median green-channel values for the menus were 44 in dark mode and 249 in light mode.
+- Windows was set to dark for apps. The test used Rivet's own Light override. A real Windows settings change, contrast themes and other Windows builds remain unverified. Font and colour picker dialogs remain Windows-managed.
+
 # Rivet 0.7.0 multimedia previews
 
 The 1,531,904-byte x64 release passed 22 regular Rust tests, the Windows UI and media scripts, and all icon sizes. The separate clipboard and standalone benchmark tests were skipped. The Office message now reads “Office previews are turned off in User Preferences.”

@@ -188,6 +188,7 @@ impl App {
         if tip.is_null() {
             return;
         }
+        theme::control(tip, self.view.dark);
         send(tip, TTM_SETMAXTIPWIDTH, 0, self.px(480) as _);
         let mut add = |button: H, s: String| {
             let mut text = wide(s);

@@ -1,5 +1,5 @@
 # Exercise only the copy of the binary and synthetic data created below.
-param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly)
+param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
 $base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'
@@ -10,6 +10,18 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Probe {
+[DllImport("user32")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,int flags);
+[DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
+[StructLayout(LayoutKind.Sequential)] public struct ComboInfo {public int size; public RECT item,button;public int state; public IntPtr combo,edit,list;}
+[DllImport("user32")] public static extern bool GetComboBoxInfo(IntPtr h,ref ComboInfo info);
+public static IntPtr Popup(int pid,IntPtr except){
+ int p; IntPtr h=IntPtr.Zero;
+ while((h=FindWindowEx(IntPtr.Zero,h,"#32768",null))!=IntPtr.Zero){
+  GetWindowThreadProcessId(h,out p);
+  if(p==pid && h!=except && IsWindowVisible(h))return h;
+ }
+ return IntPtr.Zero;
+}
 public static IntPtr Dialog(int id){IntPtr h=IntPtr.Zero;int p;while((h=FindWindowEx(IntPtr.Zero,h,"#32770","User Preferences"))!=IntPtr.Zero){GetWindowThreadProcessId(h,out p);if(p==id)return h;}return IntPtr.Zero;}
 [DllImport("kernel32.dll",SetLastError=true)]static extern bool K32GetProcessMemoryInfo(IntPtr h, [Out] ulong[] buffers, int cb);
 public static ulong PrivateWS(IntPtr h){ulong[] a=new ulong[12];if(!K32GetProcessMemoryInfo(h,a,96))throw new System.ComponentModel.Win32Exception();return a[10];}
@@ -76,6 +88,7 @@ New-Item -ItemType Directory -Force -Path $qaRoot | Out-Null
 New-Item -ItemType Directory -Path $base,$small,$large | Out-Null
 Copy-Item -LiteralPath $Exe -Destination "$base\rivet.exe"
 try{
+ if($ThemeOnly){. "$PSScriptRoot\theme.ps1";return}
  if($MediaOnly){. "$PSScriptRoot\media.ps1";return}
  Write-Host 'Preparing synthetic fixtures'
  # A synthetic Internet-zone file must be rejected before Office receives it.

@@ -125,9 +125,52 @@ unsafe fn load(h: H, p: &Preferences) {
     send(GetDlgItem(h, 115), BM_SETCHECK, p.quick as _, 0);
     fill_types(h, |ext| p.previews(ext));
 }
+struct DialogState {
+    draft: Preferences,
+    mode: u8,
+    dark: bool,
+}
+
+unsafe fn appearance(h: H, state: *mut DialogState) {
+    let dark = theme::apply(h, (*state).mode);
+    (*state).dark = dark;
+    let combo = GetDlgItem(h, 114);
+    let mut child = GetWindow(h, GW_CHILD);
+    while !child.is_null() {
+        if !dark {
+            SetWindowTheme(child, null(), null());
+        } else if GetDlgCtrlID(child) == -1
+            && GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK == BS_GROUPBOX
+        {
+            // The themed group box ignores WM_CTLCOLORSTATIC for its caption.
+            SetWindowTheme(child, w!(""), w!(""));
+        } else if child == combo {
+            SetWindowTheme(child, w!("DarkMode_CFD"), null());
+        } else {
+            theme::control(child, true);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    let mut info = COMBOBOXINFO {
+        cbSize: size_of::<COMBOBOXINFO>() as _,
+        ..Default::default()
+    };
+    if GetComboBoxInfo(combo, &mut info) != 0 && !info.hwndList.is_null() {
+        theme::control(info.hwndList, dark);
+    }
+    RedrawWindow(
+        h,
+        null(),
+        null_mut(),
+        RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+    );
+}
+
 unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     if m == WM_INITDIALOG {
         SetWindowLongPtrW(h, GWLP_USERDATA, l);
+        let state = l as *mut DialogState;
+        appearance(h, state);
         for n in SIZES {
             send(
                 GetDlgItem(h, 114),
@@ -136,20 +179,41 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
                 wide(format!("{n} px")).as_ptr() as _,
             );
         }
-        load(h, &*(l as *const Preferences));
+        load(h, &(*state).draft);
         return 1;
     }
     if m == WM_CLOSE {
         EndDialog(h, 0);
         return 1;
     }
-    if m != WM_COMMAND {
+    let state = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut DialogState;
+    if state.is_null() {
         return 0;
     }
-    let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut Preferences;
-    if p.is_null() {
-        return 0;
+    match m {
+        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
+            appearance(h, state);
+            return 0;
+        }
+        WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX
+        | WM_CTLCOLOREDIT
+            if (*state).dark =>
+        {
+            let dc = w as HDC;
+            let bg = if matches!(m, WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT) {
+                0x282421
+            } else {
+                0x211e1c
+            };
+            SetTextColor(dc, 0xf5f3ef);
+            SetBkColor(dc, bg);
+            SetDCBrushColor(dc, bg);
+            return GetStockObject(DC_BRUSH) as _;
+        }
+        WM_COMMAND => (),
+        _ => return 0,
     }
+    let p = &raw mut (*state).draft;
     match (w & 65535) as i32 {
         IDOK => {
             let idx = send(GetDlgItem(h, 114), CB_GETCURSEL, 0, 0) as usize;
@@ -194,19 +258,23 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
 impl App {
     pub(super) fn preferences(&mut self) {
         unsafe {
-            let mut p = self.cfg.preferences.clone();
+            let mut state = DialogState {
+                draft: self.cfg.preferences.clone(),
+                mode: self.cfg.theme,
+                dark: false,
+            };
             let result = DialogBoxParamW(
                 GetModuleHandleW(null()),
                 201 as _,
                 self.h,
                 Some(dialog),
-                &mut p as *mut _ as _,
+                &mut state as *mut _ as _,
             );
             if result < 0 {
                 error(self.h, std::io::Error::last_os_error());
             }
             if result == 1 {
-                self.cfg.preferences = p;
+                self.cfg.preferences = state.draft;
                 self.set_font();
                 self.tabs();
                 self.arrange();

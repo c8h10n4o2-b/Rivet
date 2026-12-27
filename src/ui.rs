@@ -7,6 +7,7 @@ mod playback;
 use pane::*;
 use playback::*;
 mod preferences;
+mod theme;
 mod toolbar;
 mod tree;
 mod views;
@@ -265,7 +266,7 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
         WM_CLOSE => push(h, Event::Close),
         WM_SIZE => push(h, Event::Layout),
         WM_DPICHANGED => push(h, Event::Dpi(*(l as *const RECT))),
-        WM_SETTINGCHANGE => push(h, Event::ChangeTheme),
+        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => push(h, Event::ChangeTheme),
         WM_DISPLAYCHANGE => push(h, Event::Display),
         WM_GETMINMAXINFO => (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 640, y: 360 },
         WM_TIMER | WM_APP => push(h, Event::Tick),
@@ -775,24 +776,13 @@ impl App {
     fn palette(&mut self) {
         unsafe {
             let v = &mut self.view;
-            v.dark = match self.cfg.theme {
-                0 => system_dark(),
-                2 => true,
-                _ => false,
-            };
+            v.dark = theme::apply(self.h, self.cfg.theme);
             if !v.bg.is_null() {
                 DeleteObject(v.bg);
                 DeleteObject(v.field);
             }
             v.bg = CreateSolidBrush(if v.dark { 0x211e1c } else { 0xf6f5f3 });
             v.field = CreateSolidBrush(if v.dark { 0x282421 } else { 0xffffff });
-            let dark = v.dark as i32;
-            DwmSetWindowAttribute(
-                self.h,
-                DWMWA_USE_IMMERSIVE_DARK_MODE as _,
-                &dark as *const _ as _,
-                4,
-            );
         }
     }
     fn colors(&self) {
@@ -801,16 +791,11 @@ impl App {
             let fg = if d { 0xf5f3ef } else { 0x282420 };
             let bg = if d { 0x282421 } else { 0xffffff };
             for c in self.c.iter().filter(|c| !c.is_null()) {
-                SetWindowTheme(
-                    *c,
-                    if d {
-                        w!("DarkMode_Explorer")
-                    } else {
-                        w!("Explorer")
-                    },
-                    null(),
-                );
+                theme::control(*c, d);
                 redraw(*c);
+            }
+            if !self.tooltip.is_null() {
+                theme::control(self.tooltip, d);
             }
             for (id, m, v) in [
                 (LIST, LVM_SETBKCOLOR, bg),
@@ -1637,11 +1622,6 @@ impl App {
                 self.cfg.restore = !self.cfg.restore;
                 self.save(false);
             }
-            THEME => {
-                self.cfg.theme = (self.cfg.theme + 1) % 3;
-                self.palette();
-                self.colors()
-            }
             VIEW => self.view_menu(),
             _ if (FIRST_VIEW..FIRST_VIEW + MODES.len()).contains(&id) => {
                 self.wheel = 0;
@@ -1925,10 +1905,8 @@ impl App {
                     }
                 }
                 Event::ChangeTheme => {
-                    if self.cfg.theme == 0 {
-                        self.palette();
-                        self.colors()
-                    }
+                    self.palette();
+                    self.colors()
                 }
                 Event::Query => {
                     let s = read(self.c[QUERY]).to_string_lossy().into_owned();
@@ -2208,6 +2186,14 @@ pub fn run() {
                         c.active = 0;
                         c.layout = a.capture();
                         apps.push(App::create(c, None, true))
+                    }
+                    Event::Cmd(THEME) => {
+                        let mode = (apps[i].cfg.theme.min(2) + 1) % 3;
+                        for app in &mut apps {
+                            app.cfg.theme = mode;
+                            app.palette();
+                            app.colors();
+                        }
                     }
                     Event::Release => release(&mut apps, i),
                     _ => {
