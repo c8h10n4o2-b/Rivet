@@ -26,7 +26,24 @@ BEGIN
     GROUPBOX "Multimedia", -1, 9, 267, 512, 57
     // PREVIEW_EXTENSIONS
     PUSHBUTTON "Reset defaults", 116, 10, 332, 74, 17
+    CONTROL "Automatically check GitHub for updates", 127, "Button", 0x50010003, 99, 335, 250, 12
     DEFPUSHBUTTON "OK", 1, 406, 332, 54, 17
     PUSHBUTTON "Cancel", 2, 467, 332, 54, 17
+END
+
+202 DIALOGEX 0, 0, 340, 242
+STYLE 0x80C808C8
+CAPTION "Rivet updates"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "", 210, "Static", 0x5000000D, 12, 11, 23, 22
+    LTEXT "", 211, 41, 10, 288, 15
+    LTEXT "", 212, 41, 26, 288, 12
+    LTEXT "What's new", 213, 12, 48, 310, 12
+    CONTROL "", 214, "Edit", 0x50210844, 12, 62, 316, 118
+    LTEXT "", 215, 12, 188, 316, 21
+    PUSHBUTTON "View release on &GitHub", 216, 12, 213, 105, 18
+    DEFPUSHBUTTON "Cancel", 2, 185, 213, 53, 18
+    PUSHBUTTON "&Download update", 217, 243, 213, 85, 18
 END
 

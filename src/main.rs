@@ -12,6 +12,7 @@ mod preview;
 mod preview_types;
 mod search;
 mod ui;
+mod updates;
 fn main() {
     office::dispatch();
     ui::run()

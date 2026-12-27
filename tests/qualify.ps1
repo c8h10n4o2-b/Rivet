@@ -1,5 +1,5 @@
 # Exercise only the copy of the binary and synthetic data created below.
-param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly)
+param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
 $base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'
@@ -10,6 +10,14 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Probe {
+[DllImport("user32")] public static extern IntPtr GetWindow(IntPtr h,int relation);
+[DllImport("user32")] public static extern bool IsWindowEnabled(IntPtr h);
+public static IntPtr Owned(IntPtr owner,string cls){
+ IntPtr h=IntPtr.Zero;
+ while((h=FindWindowEx(IntPtr.Zero,h,cls,null))!=IntPtr.Zero)
+  if(GetWindow(h,4)==owner && IsWindowVisible(h))return h;
+ return IntPtr.Zero;
+}
 [DllImport("user32")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,int flags);
 [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
 [StructLayout(LayoutKind.Sequential)] public struct ComboInfo {public int size; public RECT item,button;public int state; public IntPtr combo,edit,list;}
@@ -88,6 +96,7 @@ New-Item -ItemType Directory -Force -Path $qaRoot | Out-Null
 New-Item -ItemType Directory -Path $base,$small,$large | Out-Null
 Copy-Item -LiteralPath $Exe -Destination "$base\rivet.exe"
 try{
+ if($UpdatesOnly){. "$PSScriptRoot\updates.ps1";return}
  if($ThemeOnly){. "$PSScriptRoot\theme.ps1";return}
  if($MediaOnly){. "$PSScriptRoot\media.ps1";return}
  Write-Host 'Preparing synthetic fixtures'

@@ -123,6 +123,7 @@ unsafe fn load(h: H, p: &Preferences) {
         0,
     );
     send(GetDlgItem(h, 115), BM_SETCHECK, p.quick as _, 0);
+    send(GetDlgItem(h, 127), BM_SETCHECK, p.updates as _, 0);
     fill_types(h, |ext| p.previews(ext));
 }
 struct DialogState {
@@ -131,9 +132,8 @@ struct DialogState {
     dark: bool,
 }
 
-unsafe fn appearance(h: H, state: *mut DialogState) {
-    let dark = theme::apply(h, (*state).mode);
-    (*state).dark = dark;
+pub(super) unsafe fn appearance(h: H, mode: u8) -> bool {
+    let dark = theme::apply(h, mode);
     let combo = GetDlgItem(h, 114);
     let mut child = GetWindow(h, GW_CHILD);
     while !child.is_null() {
@@ -155,7 +155,7 @@ unsafe fn appearance(h: H, state: *mut DialogState) {
         cbSize: size_of::<COMBOBOXINFO>() as _,
         ..Default::default()
     };
-    if GetComboBoxInfo(combo, &mut info) != 0 && !info.hwndList.is_null() {
+    if !combo.is_null() && GetComboBoxInfo(combo, &mut info) != 0 && !info.hwndList.is_null() {
         theme::control(info.hwndList, dark);
     }
     RedrawWindow(
@@ -164,13 +164,22 @@ unsafe fn appearance(h: H, state: *mut DialogState) {
         null_mut(),
         RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
     );
+    dark
+}
+
+pub(super) unsafe fn dark_brush(dc: HDC, field: bool) -> isize {
+    let bg = if field { 0x282421 } else { 0x211e1c };
+    SetTextColor(dc, 0xf5f3ef);
+    SetBkColor(dc, bg);
+    SetDCBrushColor(dc, bg);
+    GetStockObject(DC_BRUSH) as _
 }
 
 unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     if m == WM_INITDIALOG {
         SetWindowLongPtrW(h, GWLP_USERDATA, l);
         let state = l as *mut DialogState;
-        appearance(h, state);
+        (*state).dark = appearance(h, (*state).mode);
         for n in SIZES {
             send(
                 GetDlgItem(h, 114),
@@ -192,23 +201,14 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     }
     match m {
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
-            appearance(h, state);
+            (*state).dark = appearance(h, (*state).mode);
             return 0;
         }
         WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX
         | WM_CTLCOLOREDIT
             if (*state).dark =>
         {
-            let dc = w as HDC;
-            let bg = if matches!(m, WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT) {
-                0x282421
-            } else {
-                0x211e1c
-            };
-            SetTextColor(dc, 0xf5f3ef);
-            SetBkColor(dc, bg);
-            SetDCBrushColor(dc, bg);
-            return GetStockObject(DC_BRUSH) as _;
+            return dark_brush(w as HDC, matches!(m, WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT));
         }
         WM_COMMAND => (),
         _ => return 0,
@@ -219,6 +219,7 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
             let idx = send(GetDlgItem(h, 114), CB_GETCURSEL, 0, 0) as usize;
             (*p).size = *SIZES.get(idx).unwrap_or(&16);
             save_types(h, &mut *p);
+            (*p).updates = checked(h, 127);
             (*p).quick = send(GetDlgItem(h, 115), BM_GETCHECK, 0, 0) != 0;
             EndDialog(h, 1);
         }

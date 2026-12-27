@@ -1,6 +1,14 @@
-# Rivet 0.7.3
+# Rivet 1.0.0 candidate
 
-Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
+Native x64 file manager for Windows 11. Run `dist\candidate\Rivet.exe` directly for this candidate. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
+
+## Updates
+
+Rivet checks public GitHub Releases 12 seconds after primary startup and every 24 hours while running. To turn this off, clear **Automatically check GitHub for updates** in **User Preferences**. **Check for updates** in the main menu works either way. File browsing still works offline.
+
+A newer stable version adds a small **Update** button immediately to the left of Minimise. Select it to compare versions and read the notes. **View release on GitHub** opens the tagged release. **Download update** opens its portable executable in your browser. Close all Rivet windows before replacing the executable. Keep your previous copy for rollback. Rivet never runs the download.
+
+Maintainers should publish releases at `c8h10n4o2-b/Rivet` with a stable tag such as `v1.0.1`, matching the build version. Attach the x64 binary as `Rivet.exe` and include release notes. Rivet shows notes without a download button enabled if the asset is missing.
 
 ## Network addresses
 
@@ -96,6 +104,8 @@ cargo build --release --locked
 .\tests\qualify.ps1 -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 .\tests\qualify.ps1 -MediaOnly -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
 .\tests\qualify.ps1 -ThemeOnly -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
+$test = cargo test --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.profile.test -and $_.executable -and $_.target.name -eq 'rivet' }
+.\tests\qualify.ps1 -UpdatesOnly -Exe $test.executable
 git log --oneline
 ```
 

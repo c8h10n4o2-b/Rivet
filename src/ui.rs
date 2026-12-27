@@ -10,6 +10,7 @@ mod preferences;
 mod theme;
 mod toolbar;
 mod tree;
+mod updater;
 mod views;
 use crate::{
     clipboard,
@@ -90,6 +91,8 @@ const NEWTAB: usize = 62;
 const EXIT: usize = 63;
 const ITEMS: usize = 64;
 const TABMENU: usize = 65;
+const UPDATES: usize = 69;
+const REVIEW_UPDATE: usize = 133;
 const SORT: usize = 70;
 const COL: usize = 80;
 const BOOKMARK: usize = 65536;
@@ -202,6 +205,7 @@ fn system_dark() -> bool {
 }
 #[derive(Default)]
 struct View {
+    badge: H,
     rows: Rows,
     following: std::cell::Cell<bool>,
     mode: FileView,
@@ -266,7 +270,14 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
     let v = &*v;
     match m {
         WM_CLOSE => push(h, Event::Close),
-        WM_SIZE => push(h, Event::Layout),
+        WM_MOVE | WM_SIZE => {
+            if !v.badge.is_null() {
+                updater::position(h, v.badge);
+            }
+            if m == WM_SIZE {
+                push(h, Event::Layout);
+            }
+        }
         WM_DPICHANGED => push(h, Event::Dpi(*(l as *const RECT))),
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => push(h, Event::ChangeTheme),
         WM_DISPLAYCHANGE => push(h, Event::Display),
@@ -796,6 +807,9 @@ impl App {
     fn colors(&self) {
         unsafe {
             let d = self.view.dark;
+            if !self.view.badge.is_null() {
+                redraw(self.view.badge);
+            }
             let fg = if d { 0xf5f3ef } else { 0x282420 };
             let bg = if d { 0x282421 } else { 0xffffff };
             for c in self.c.iter().filter(|c| !c.is_null()) {
@@ -1543,6 +1557,7 @@ impl App {
                         add(SESSION, "Restore last tabs", self.cfg.restore);
                     }
                     add(0, "", false);
+                    add(UPDATES, "Check for updates…", false);
                     add(HELP, "Search and shortcuts\tF1", false);
                     add(EXIT, "Close window\tAlt+F4", false);
                 }
@@ -2079,6 +2094,9 @@ impl Drop for App {
             if !self.tooltip.is_null() {
                 DestroyWindow(self.tooltip);
             }
+            if !self.view.badge.is_null() {
+                DestroyWindow(self.view.badge);
+            }
             DestroyWindow(self.h);
             for icon in self.window_icons {
                 if !icon.is_null() {
@@ -2174,6 +2192,11 @@ pub fn run() {
                 arg = Some(p)
             }
         }
+        #[cfg(test)]
+        if let Some(root) = std::env::var_os("RIVET_QA_UPDATES") {
+            portable = true;
+            arg = Some(PathBuf::from(root));
+        }
         let path = settings(portable);
         use std::hash::{Hash, Hasher};
         let mut key = std::hash::DefaultHasher::new();
@@ -2206,6 +2229,7 @@ pub fn run() {
             if secondary { None } else { file },
             secondary,
         )];
+        let mut checker = updater::Checker::new(!secondary);
         let mut msg = MSG::default();
         while !apps.is_empty() && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             let host = GetAncestor(msg.hwnd, GA_ROOT);
@@ -2252,7 +2276,13 @@ pub fn run() {
                 let Some(i) = apps.iter().position(|a| a.h == h) else {
                     continue;
                 };
+                if matches!(e, Event::Tick) {
+                    checker.tick(&mut apps);
+                }
                 match e {
+                    Event::Cmd(id @ (UPDATES | REVIEW_UPDATE)) => {
+                        checker.review(h, apps[i].cfg.theme, id == UPDATES);
+                    }
                     Event::Close => {
                         if apps[i].op.is_some() {
                             error(h, "Finish or cancel the running operation first.");

@@ -1,3 +1,11 @@
+# Rivet 1.0.0 candidate with public release checks
+
+The x64 candidate is 1,613,824 bytes. All 30 regular Rust tests passed. The separate update fixture passed on the Windows desktop. The private-station clipboard test and standalone benchmark stayed skipped.
+
+- A simulated later stable release exercised the automatic notification, mouse click, release notes, enabled actions, dismissal, window movement, minimise, maximise, restore, a secondary window, preference persistence and a manual check after opting out. The maximised badge began two pixels below the screen edge at 100% scaling. Mixed-DPI monitor transitions remain unverified.
+- The packaged build received HTTP 404 for the planned public release endpoint. A manual check explained that no public release was available and disabled downloading. No live newer release or asset was available to test the browser download. The fixture never opened an external link.
+- The Windows icon and version checks, theme suite and desktop regression suite passed. A small-folder sample used 2,678,784 bytes of private working set with 0 ms measured CPU in five seconds before the scheduled check. A 20,000-entry folder reported 174 ms. The recursive filename query showed matches after 112 ms and completed after 172 ms.
+
 # Rivet 0.7.3 folder tree and network navigation
 
 The 1,562,112-byte x64 build passed 28 regular Rust tests, the desktop UI script and the icon checks. The isolated clipboard test and standalone search benchmark stayed skipped.
