@@ -1,4 +1,4 @@
-# Rivet 0.3.1
+# Rivet 0.4.0
 
 Native x64 file manager for Windows 11. Run `dist\Rivet.exe` directly. This unsigned local review build runs as the current user. It leaves Explorer registration and system policy alone.
 
@@ -16,12 +16,23 @@ Open a second tab with Ctrl+T. Press Ctrl+L to type a folder or UNC path. Select
 | Copy, cut, paste, copy paths | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Shift+C |
 | Rename, batch rename, delete | F2 on one or more items, Delete |
 | Create folder | Ctrl+Shift+N |
-| Properties, metadata pane | Alt+Enter, Alt+P |
+| Properties | Alt+Enter |
+| View menu, change file layout | Alt+V, Ctrl+mouse wheel over the file list |
+| Preview pane, Details pane | Alt+P, Alt+Shift+P |
 | Favourites, settings, help | Star, top-right menu, F1 |
 
 Drag files to another tab or to a list in another Ctrl+N window. Copy is the default. Hold Shift to move and confirm the destination. External file drops into Rivet copy. Dragging out to another application or across independent processes is unsupported. Use the clipboard there.
 
 F2 and New Folder use the address field. Press Enter to apply or Escape to cancel. A batch adds a three-digit number to the base name and retains file extensions. It stops on a conflict and leaves earlier successful changes in place. Properties and Open With act on the first selection. The context menu contains Rivet commands, without third-party Shell extensions. F5 rereads external changes.
+
+## View and preview
+
+Open **View** beside the tab controls. Choose Extra large, Large, Medium-sized or Small icons, List, Details, Tiles or Content. Hold Ctrl and scroll over the file list to move through these choices. **View → Show** controls Quick Launch and the optional Details columns. Icon views use Windows file-type icons.
+
+- **Details pane** shows metadata only. Existing saved Details layouts keep this behaviour.
+- **Preview pane** shows the selected file above its details. Choose the active pane again to hide it. Drag the dotted grip on its left edge to resize it, or double-click to reset the width to 320 logical pixels. The view and pane settings follow the same save and lock rules as the window layout. Narrow windows can temporarily hide the pane.
+- Supported previews include JPEG, PNG, BMP, TIFF, GIF, the first page of a PDF, and common plain-text, code and data files. GIFs longer than 180 frames show their first frame. The text preview displays up to 32 KiB as plain text. Images and PDFs have a 32 MiB file limit. Unsupported formats, including Office documents, retain their details. No Office or third-party preview handler runs.
+- Online-only files are skipped. Make a local copy available before previewing. Selecting a different file cancels pending work and clears the old preview.
 
 ## Personalise Rivet
 

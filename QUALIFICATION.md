@@ -1,3 +1,22 @@
+# Rivet 0.4.0 views and preview
+
+The 1,358,336-byte x64 release passed 17 regular tests, the Win32 UI script and the embedded icon checks. The two opt-in clipboard and standalone benchmark tests were excluded.
+
+- The native View popup changed layouts. Two 60-unit Ctrl+wheel inputs moved one step and a reverse detent returned to Details. Switching through all eight modes retained selection and column geometry in the window test. The release maintained 20,000 virtual rows in all modes.
+- The text preview showed the selected synthetic text. The right pane's inner width went from 300 to 230 pixels, survived restart with Tiles enabled, and reset to 300 on double-click. The left tree, secondary window, locked layout and maximise tests also passed. A narrow window and the resized window were visually inspected.
+- Synthetic tests covered a two-frame GIF with different delays, a rendered PDF page, a malformed image, UTF-8 text, truncation, stale work and an offline row. A PNG, plain text and unsupported file were visually checked in the pane. Live cloud libraries, physical precision-wheel hardware and mixed-monitor transitions were not exercised.
+
+| Release check | Result |
+| --- | --- |
+| Warm startup to ready, five runs | 153, 115, 107, 111 and 122 ms rounded. Median 115 ms |
+| Idle private working set | 2.54 MiB |
+| Idle CPU over five seconds | 0 ms recorded at process timer resolution |
+| 20,000 local files | 71 ms reported, 165 ms launch to ready |
+| Cached filter, first / complete | 49 / 61 ms |
+| Recursive wildcard disk scan, first / complete | 110 / 136 ms |
+
+Times include UI debounce and polling. The idle sample had no active preview. The disk scan does not measure Windows Search index latency.
+
 # Rivet 0.3.1 application icon
 
 The 1,275,904-byte x64 release passed 14 regular tests. The two opt-in clipboard and benchmark cases were excluded. The window test verified the small and large Win32 icon handles and dimensions for 96, 120, 144 and 192 DPI using simulated DPI inputs. A separate portable launch confirmed the title-bar icon on the test desktop.
