@@ -27,4 +27,6 @@ After explicit release approval, publish the seven files under the matching stab
 
 Link to the source for that exact tag and the MPL 2.0 text from the release page. Verify the links and downloads without an authenticated GitHub session and compare every downloaded asset with its local counterpart.
 
+For the first public release, verify `https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/Rivet.exe` against the signed package. Once it works, replace the review notice in the [README Download section](../README.md#download) with that link. Keep the manual **Assets** instructions for users who want a specific release.
+
 See [RECOVERY.md](../RECOVERY.md) for key backup, disaster recovery and rotation. Treat the entire `.rivet-signing` directory as confidential. It is excluded from source control.

@@ -6,7 +6,7 @@
 <p align="center"><strong>A native, tabbed file manager for Windows 11 x64, written in Rust.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/c8h10n4o2-b/Rivet/releases">Releases</a> ·
+  <strong><a href="#download">Download</a></strong> ·
   <a href="docs/GUIDE.md">User guide</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="RELEASE-NOTES.md">Release notes</a> ·
@@ -15,13 +15,30 @@
 
 ![Rivet in dark mode with four tabs, a pinned folder, colour-coded favourites and a preview of film notes](docs/images/preview.png)
 
+## Download
+
+**Windows 11 x64 · One executable · No installer or administrator access required**
+
+> **Rivet 1.0.0 is in review.** There is no executable to download yet. Follow these steps once the first release is available.
+
+### Download and run Rivet
+
+1. Open [Rivet releases](https://github.com/c8h10n4o2-b/Rivet/releases) and choose the release marked **Latest**. Expand **Assets** and select **Rivet.exe**. That's the only file you need to run Rivet. The **Source code** archives are for developers.
+2. Open File Explorer, press **Ctrl+L**, paste `%LOCALAPPDATA%` and press **Enter**. Open the `Programs` folder, creating it first if needed.
+3. Inside `Programs`, create a folder named `Rivet`. Move `Rivet.exe` from **Downloads** into that folder.
+4. Double-click **Rivet.exe** in its new folder. Leave it at `%LOCALAPPDATA%\Programs\Rivet\Rivet.exe` so your shortcuts and [in-place updates](docs/GUIDE.md#updates) keep working.
+
+### Use Rivet as your everyday file manager
+
+While Rivet is open, right-click its taskbar icon and choose **Pin to taskbar**. Drag it to the first pinned app position. Press **Win+1** to open Rivet or switch back to it.
+
+Prefer **Win+E**? Follow the [optional PowerToys steps](docs/GUIDE.md#launch-rivet-with-powertoys) to make that shortcut open Rivet. Rivet doesn't register as a system-wide default file manager. Double-clicking a folder on the Windows desktop still opens File Explorer.
+
 ## Get started
 
 Keep several folders open, search across a directory tree and preview a file without leaving the list. Rivet runs from a single executable alongside Windows Explorer.
 
-Rivet 1.0.0 is in review. You can [build it locally](#build-from-source). Signed builds will appear on [GitHub Releases](https://github.com/c8h10n4o2-b/Rivet/releases) once published.
-
-Run `Rivet.exe` from a folder you can write to. No installation or administrator privileges are required. To keep settings beside the executable, run `Rivet.exe --portable`. Otherwise Rivet stores them in `%LOCALAPPDATA%\Rivet\rivet.json`.
+Rivet saves your settings in `%LOCALAPPDATA%\Rivet\rivet.json`. For [portable settings](docs/GUIDE.md#layout), run `Rivet.exe --portable` to keep them beside the executable.
 
 | What you want to do | How to do it |
 | --- | --- |

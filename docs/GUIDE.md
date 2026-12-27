@@ -1,6 +1,19 @@
 # <img src="images/rivet.png" width="40" height="40" align="left" alt=""> Rivet user guide
 
-[Back to Rivet](../README.md)
+[Back to Rivet](../README.md) · [Download and run Rivet](../README.md#download)
+
+## Launch Rivet with PowerToys
+
+By default, **Win+E** opens File Explorer. You can use [Microsoft PowerToys Keyboard Manager](https://learn.microsoft.com/en-us/windows/powertoys/keyboard-manager) to open Rivet with the same keys. This is optional. For a shortcut without extra software, [pin Rivet to the taskbar](../README.md#use-rivet-as-your-everyday-file-manager) and use **Win+1**.
+
+1. [Install Microsoft PowerToys](https://learn.microsoft.com/en-us/windows/powertoys/install) if needed. Open **PowerToys Settings**, select **Keyboard Manager** and enable it.
+2. Select **Open editor**, then **Add new remapping**. If you see the classic controls, select **Try the new editor** first.
+3. Under **Trigger**, record **Win+E**. Under **Action**, select **Open app**.
+4. Set **Program path** to `%LOCALAPPDATA%\Programs\Rivet\Rivet.exe`. If you saved Rivet elsewhere, use its full path instead.
+5. Set **Run as** to **Normal** and **If already running** to **Show window**. Leave **Only apply to a specific app** unchecked. Select **Save**.
+6. Press **Win+E** to test. Rivet should open or come to the front. Keep PowerToys running in the background for the shortcut to work.
+
+To restore **Win+E** to File Explorer, turn off the remapping in Keyboard Manager. The shortcut leaves desktop folders and Windows file dialogs unchanged.
 
 ## Start here
 
