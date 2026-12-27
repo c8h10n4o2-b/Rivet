@@ -1,4 +1,4 @@
-201 DIALOGEX 0, 0, 270, 190
+201 DIALOGEX 0, 0, 270, 234
 STYLE 0x80C808C8
 CAPTION "User Preferences"
 FONT 9, "Segoe UI"
@@ -15,8 +15,10 @@ BEGIN
     COMBOBOX 114, 71, 93, 100, 96, 0x50210003
     CONTROL "Show Quick Launch", 115, "Button", 0x50010003, 18, 114, 194, 12
     LTEXT "Right-click a shortcut to change its icon or colour.", -1, 18, 130, 234, 12
-    PUSHBUTTON "Reset defaults", 116, 10, 163, 74, 17
-    DEFPUSHBUTTON "OK", 1, 146, 163, 54, 17
-    PUSHBUTTON "Cancel", 2, 207, 163, 54, 17
+    GROUPBOX "Preview pane", -1, 9, 154, 252, 42
+    CONTROL "Use installed Microsoft Office previewers", 117, "Button", 0x50010003, 18, 172, 232, 13
+    PUSHBUTTON "Reset defaults", 116, 10, 207, 74, 17
+    DEFPUSHBUTTON "OK", 1, 146, 207, 54, 17
+    PUSHBUTTON "Cancel", 2, 207, 207, 54, 17
 END
 

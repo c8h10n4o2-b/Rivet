@@ -660,7 +660,12 @@ impl App {
         a.control(STATUS, w!("STATIC"), "", 0x80 /* SS_NOPREFIX */);
         a.control(PANE_DIVIDER, w!("STATIC"), "", 0x100);
         SetWindowSubclass(a.c[PANE_DIVIDER], Some(divider::procedure), 4, hwnd as _);
-        a.control(PICTURE, w!("STATIC"), "", 0x0d /* SS_OWNERDRAW */);
+        a.control(
+            PICTURE,
+            w!("STATIC"),
+            "",
+            WS_CLIPCHILDREN | 0x0d, /* SS_OWNERDRAW */
+        );
         a.control(
             SNIPPET,
             w!("EDIT"),
@@ -1258,10 +1263,12 @@ impl App {
         self.status();
         self.timer(20);
         std::thread::spawn(move || {
-            let result = ops::run(hwnd, files, a, stop, |i| {
-                if i == 1 || i % 16 == 0 {
-                    let _ = tx.send(Reply::Progress(i));
-                }
+            let result = crate::office::pause().and_then(|_paused| {
+                ops::run(hwnd, files, a, stop, |i| {
+                    if i == 1 || i % 16 == 0 {
+                        let _ = tx.send(Reply::Progress(i));
+                    }
+                })
             });
             let _ = tx.send(Reply::Finished(result, seq, refresh));
         });
@@ -1837,11 +1844,8 @@ impl App {
             match e {
                 Event::Cmd(id) => self.command(id),
                 Event::Layout => {
-                    let visible = IsWindowVisible(self.c[PREVIEW]);
                     self.arrange();
-                    if self.layout.preview
-                        && (IsIconic(self.h) != 0 || visible != IsWindowVisible(self.c[PREVIEW]))
-                    {
+                    if self.layout.preview && self.layout.show_content {
                         self.status();
                     }
                 }
@@ -2213,6 +2217,7 @@ pub fn run() {
                                     a.tabs();
                                     a.arrange();
                                     a.colors();
+                                    a.status();
                                     a.save(false);
                                 }
                             }

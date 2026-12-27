@@ -1,5 +1,5 @@
 //! On-demand preview. One in-flight decode per window, with only the latest
-//! selection pending. No shell preview handlers, macros or browser content.
+//! selection pending. Office preview handlers run in a separate process.
 #![allow(unsafe_op_in_unsafe_fn)]
 use crate::{
     model::ext,
@@ -27,6 +27,7 @@ pub enum Output {
     Image(Picture),
     Text(String),
     Note(&'static str),
+    OfficeStatus(&'static str),
 }
 pub struct Picture {
     pub width: i32,
@@ -50,6 +51,8 @@ impl Picture {
 #[derive(Default)]
 pub struct Worker {
     current: Option<Arc<Row>>,
+    pub pane: usize,
+    office_live: bool,
     pending: Option<Instant>,
     running: Option<(Stop, Receiver<Output>)>,
 }
@@ -61,6 +64,7 @@ impl Drop for Worker {
 impl Worker {
     fn cancel(&mut self) {
         self.pending = None;
+        self.office_live = false;
         if let Some((stop, _)) = &self.running {
             stop.store(true, Ordering::Relaxed)
         }
@@ -79,7 +83,7 @@ impl Worker {
         true
     }
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.running.is_some()
+        self.pending.is_some() || (self.running.is_some() && !self.office_live)
     }
     pub fn poll(&mut self) -> Option<Output> {
         if let Some((stop, rx)) = &self.running {
@@ -89,6 +93,14 @@ impl Worker {
                 Ok(out) => out,
             };
             let discard = stop.load(Ordering::Relaxed);
+            if matches!(result, Output::OfficeStatus(_)) {
+                if !discard {
+                    self.office_live = true;
+                    return Some(result);
+                }
+                return None;
+            }
+            self.office_live = false;
             self.running = None;
             if !discard {
                 return Some(result);
@@ -97,6 +109,7 @@ impl Worker {
         if self.pending.is_some_and(|due| Instant::now() >= due) {
             self.pending = None;
             let row = self.current.clone()?;
+            let hwnd = self.pane;
             let stop = Stop::default();
             let cancel = stop.clone();
             let (tx, rx) = mpsc::channel();
@@ -104,7 +117,11 @@ impl Worker {
             let _ = std::thread::Builder::new()
                 .name("Rivet preview".into())
                 .spawn(move || {
-                    let out = load(&row, &cancel).unwrap_or_else(Output::Note);
+                    let out = if crate::office::supports(&row) && hwnd != 0 {
+                        crate::office::supervise(&row, hwnd, &cancel, &tx)
+                    } else {
+                        load(&row, &cancel).unwrap_or_else(Output::Note)
+                    };
                     if !cancel.load(Ordering::Relaxed) {
                         let _ = tx.send(out);
                     }

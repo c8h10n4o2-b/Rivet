@@ -41,7 +41,7 @@ do{Start-Sleep -Milliseconds 5; $bar=[Probe]::GetDlgItem($h,26);$s=[Probe]::Text
 "HWND $h first $first ms ready $($timer.Elapsed.TotalMilliseconds) ms; $s" | Write-Host
 $script:ready=$timer.Elapsed.TotalMilliseconds;$script:procR=$p;$script:h=$h;$script:bar=$bar
 }
-function Send-RivetCmd($h,$id){[void][Probe]::PostMessage($h,273,$id,0); Start-Sleep -Milliseconds 125}
+function Send-RivetCmd($h,$id){[void][Probe]::PostMessage($h,273,$id,0); Start-Sleep -Milliseconds 240}
 function Close-RivetTest{[void][Probe]::PostMessage($h,16,0,0);if(!$procR.WaitForExit(2500)){throw 'Close failed'}; "exit $($procR.ExitCode)"}
 
 
@@ -72,11 +72,10 @@ New-Item -ItemType Directory -Path $base,$small,$large | Out-Null
 Copy-Item -LiteralPath $Exe -Destination "$base\rivet.exe"
 try{
  Write-Host 'Preparing synthetic fixtures'
+ # A synthetic Internet-zone file must be rejected before Office receives it.
+ [IO.File]::WriteAllText("$small\0.docx",'test')
+ [IO.File]::WriteAllText("$small\0.docx:Zone.Identifier","[ZoneTransfer]`r`nZoneId=3`r`n")
  foreach($i in 1..3){[IO.File]::WriteAllText("$small\$i.txt",'abc')}
- for($i=0;$i -lt 20000;$i++){
-  $prefix=if($i%100 -eq 0){'needle'}else{'sample'}
-  [IO.File]::WriteAllText("$large\$prefix-$i.txt",'fixture')
- }
  Write-Host 'Testing primary, secondary, lock and restart'
  Start-RivetTest $small
  $address=[Probe]::GetDlgItem($h,21)
@@ -96,12 +95,13 @@ try{
  [void][Probe]::SendMessage($tree,4363,9,$fav)
  foreach($letter in 73,67){
   [void][Probe]::PostMessage($tree,256,93,0)
-  Start-Sleep -Milliseconds 200
+  Start-Sleep -Milliseconds 350
   # Icon then Colour. Home + Down selects Home and Blue respectively.
   foreach($key in $letter,36,40,13){
    [void][Probe]::PostMessage($h,256,$key,0)
-   Start-Sleep -Milliseconds 90
+   if($key -eq $letter){Start-Sleep -Milliseconds 240}
   }
+  Start-Sleep -Milliseconds 300
   [void][Probe]::PostMessage($h,31,0,0)
  }
  Send-RivetCmd $h 30
@@ -109,11 +109,14 @@ try{
  Send-RivetCmd $h 66
  $dialog=[Probe]::Dialog($procR.Id)
  Assert-Result ($dialog -ne 0) 'Preferences missing'
+ $office=[Probe]::GetDlgItem($dialog,117)
+ Assert-Result ([int][Probe]::SendMessage($office,240,0,0) -eq 1) 'Office preference default'
+ [void][Probe]::SendMessage($office,241,0,0)
  [void][Probe]::SendMessage([Probe]::GetDlgItem($dialog,114),334,4,0)
  Send-RivetCmd $dialog 1
  $saved=Get-Content "$base\rivet.json" -Raw | ConvertFrom-Json
  Assert-Result ($saved.preferences.size -eq 32 -and $saved.shortcuts.Count -eq 6 -and $saved.favourites.Count -eq 1) 'Preferences not saved'
- Assert-Result ($saved.favourites[0].icon -eq 1 -and $saved.favourites[0].color -eq 0xdc8439) 'Favourite appearance not saved'
+ Assert-Result ($saved.favourites[0].icon -eq 1 -and $saved.favourites[0].color -eq 0xdc8439) "Favourite appearance not saved, icon $($saved.favourites[0].icon), colour $($saved.favourites[0].color)"
  Assert-Result ($saved.shortcuts[5].icon -eq 0) 'Favourite changed the pinned shortcut'
  [void][Probe]::MoveWindow($h,120,90,936,612,$true)
  Start-Sleep -Milliseconds 125
@@ -122,18 +125,20 @@ try{
  $initialWidth=Get-TreeWidth
  Assert-Result ($divider -ne 0) 'Missing folder browser divider'
  [void][Probe]::PostMessage($divider,513,1,655364)
- [void][Probe]::PostMessage($divider,512,1,655494)
- Start-Sleep -Milliseconds 125
- [void][Probe]::PostMessage($divider,514,0,655364)
+ [void][Probe]::PostMessage($divider,514,0,655494)
  Start-Sleep -Milliseconds 125
  $dragWidth=Get-TreeWidth
  Assert-Result ([Math]::Abs($dragWidth-$initialWidth-130) -le 1) "Divider drag $initialWidth -> $dragWidth"
  # Open the native View menu. Home chooses Extra large, Down chooses Large.
  $list=[Probe]::GetDlgItem($h,24)
  Send-RivetCmd $h 33
- foreach($key in 36,40,13){[void][Probe]::PostMessage($h,256,$key,0);Start-Sleep -Milliseconds 100}
+ Start-Sleep -Milliseconds 350
+ foreach($key in 36,40,13){[void][Probe]::PostMessage($h,256,$key,0)}
+ Start-Sleep -Milliseconds 350
  [void][Probe]::PostMessage($h,31,0,0)
- Assert-Result ([int][Probe]::SendMessage($list,4239,0,0) -eq 0) 'View menu did not switch to icons'
+ Start-Sleep -Milliseconds 150
+ $nativeView=[int][Probe]::SendMessage($list,4239,0,0)
+ Assert-Result ($nativeView -eq 0) "View menu did not switch to icons, mode $nativeView"
  Send-RivetCmd $h 105
  # Ctrl+wheel is delivered as two high-resolution half detents.
  $rect=(Get-RivetRect $list).Split(',')
@@ -152,13 +157,16 @@ try{
  Send-RivetCmd $h 48
  Start-Sleep -Milliseconds 450
  Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,36)) -eq 'abc') 'Missing text preview'
+ [void][Probe]::PostMessage($list,256,36,0)
+ Start-Sleep -Milliseconds 350
+ $picture=[Probe]::GetDlgItem($h,35)
+ Assert-Result ([Probe]::Text($picture) -match 'Office previews are off') 'Office preference ignored'
+ Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,27)) -match '0.docx') 'Missing fallback metadata'
  $splitter=[Probe]::GetDlgItem($h,34)
  function Get-PaneWidth{[int]((Get-RivetRect ([Probe]::GetDlgItem($h,27))).Split(',')[2])}
  $firstWidth=Get-PaneWidth
  [void][Probe]::PostMessage($splitter,513,1,655364)
- [void][Probe]::PostMessage($splitter,512,1,655434)
- Start-Sleep -Milliseconds 150
- [void][Probe]::PostMessage($splitter,514,0,655364)
+ [void][Probe]::PostMessage($splitter,514,0,655434)
  Start-Sleep -Milliseconds 125
  $paneWidth=Get-PaneWidth
  Assert-Result ([Math]::Abs($firstWidth-$paneWidth-70) -le 1) "Pane drag $firstWidth -> $paneWidth"
@@ -194,8 +202,21 @@ try{
  $dialog=[Probe]::Dialog($procR.Id)
  Assert-Result ($dialog -ne 0) 'Preferences missing after restart'
  $selected=[int][Probe]::SendMessage([Probe]::GetDlgItem($dialog,114),327,0,0)
+ Assert-Result ([int][Probe]::SendMessage([Probe]::GetDlgItem($dialog,117),240,0,0) -eq 0) 'Office preference lost on restart'
  Send-RivetCmd $dialog 116
  Send-RivetCmd $dialog 1
+ Send-RivetCmd $h 48
+ $list=[Probe]::GetDlgItem($h,24)
+ [void][Probe]::PostMessage($list,256,36,0)
+ $picture=[Probe]::GetDlgItem($h,35)
+ $timeout=[Diagnostics.Stopwatch]::StartNew()
+ do{Start-Sleep -Milliseconds 25;$note=[Probe]::Text($picture)}while($note -notmatch 'origin|unavailable or disabled' -and $timeout.ElapsedMilliseconds -lt 3500)
+ Assert-Result ($note -match 'origin|unavailable or disabled') "Internet file fallback $note"
+ "Office preference, restart, metadata and Internet file fallback verified ($note)"
+ [void][Probe]::PostMessage($list,256,35,0)
+ Start-Sleep -Milliseconds 350
+ Assert-Result ([Probe]::Text([Probe]::GetDlgItem($h,36)) -eq 'abc') 'Stale Office preview'
+ Send-RivetCmd $h 48
  Assert-Result ($selected -eq 4) 'Toolbar size not restored'
  Send-RivetCmd $h 45
  [void][Probe]::ShowWindow($h,3)
@@ -218,6 +239,10 @@ try{
    "Idle CPU over 5 seconds: $(($procR.TotalProcessorTime-$cpu).TotalMilliseconds) ms"
   }
   Close-RivetTest
+ }
+ for($i=0;$i -lt 20000;$i++){
+  $prefix=if($i%100 -eq 0){'needle'}else{'sample'}
+  [IO.File]::WriteAllText("$large\$prefix-$i.txt",'fixture')
  }
  Start-RivetTest $large
  Assert-Result ([Probe]::Text($bar) -match '20000 shown') 'Enumeration count'

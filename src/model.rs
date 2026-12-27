@@ -429,6 +429,7 @@ pub struct Preferences {
     pub list: Font,
     pub size: i32,
     pub quick: bool,
+    pub office: bool,
 }
 pub const SIZES: [i32; 5] = [16, 20, 24, 28, 32];
 impl Default for Preferences {
@@ -438,6 +439,7 @@ impl Default for Preferences {
             list: Font::default(),
             size: 16,
             quick: true,
+            office: true,
         }
     }
 }

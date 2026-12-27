@@ -39,7 +39,14 @@ impl App {
             && self.layout.show_content
             && self.pane_space(self.dip(rect(self.h).right)) > 0
             && unsafe { IsIconic(self.h) == 0 };
-        let target = if content { row.clone() } else { None };
+        let disabled =
+            row.as_deref().is_some_and(crate::office::supports) && !self.cfg.preferences.office;
+        self.worker.pane = self.c[PICTURE] as usize;
+        let target = if content && !disabled {
+            row.clone()
+        } else {
+            None
+        };
         if self.worker.select(target) {
             self.view.picture = None;
             self.view.text = false;
@@ -50,6 +57,9 @@ impl App {
         }
         if !self.layout.preview {
             return;
+        }
+        if disabled {
+            self.view.note = "Office previews are off in User Preferences.";
         }
         if row.is_none() {
             self.view.note = if indices.len() > 1 {
@@ -92,6 +102,7 @@ impl App {
         };
         set(self.c[PREVIEW], format!("DETAILS\r\n\r\n{text}"));
         if content {
+            set(self.c[PICTURE], self.view.note);
             redraw(self.c[PICTURE]);
         }
     }
@@ -99,7 +110,7 @@ impl App {
         if let Some(result) = self.worker.poll() {
             match result {
                 Output::Image(image) => self.view.picture = Some(image),
-                Output::Note(note) => self.view.note = note,
+                Output::OfficeStatus(note) | Output::Note(note) => self.view.note = note,
                 Output::Text(text) => {
                     set(self.c[SNIPPET], text);
                     self.view.text = true;

@@ -64,6 +64,7 @@ unsafe fn load(h: H, p: &Preferences) {
         0,
     );
     send(GetDlgItem(h, 115), BM_SETCHECK, p.quick as _, 0);
+    send(GetDlgItem(h, 117), BM_SETCHECK, p.office as _, 0);
 }
 unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     if m == WM_INITDIALOG {
@@ -94,6 +95,7 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
         IDOK => {
             let idx = send(GetDlgItem(h, 114), CB_GETCURSEL, 0, 0) as usize;
             (*p).size = *SIZES.get(idx).unwrap_or(&16);
+            (*p).office = send(GetDlgItem(h, 117), BM_GETCHECK, 0, 0) != 0;
             (*p).quick = send(GetDlgItem(h, 115), BM_GETCHECK, 0, 0) != 0;
             EndDialog(h, 1);
         }
@@ -136,6 +138,7 @@ impl App {
                 self.tabs();
                 self.arrange();
                 self.colors();
+                self.status();
                 self.save(false);
             }
         }
