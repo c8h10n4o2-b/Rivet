@@ -16,13 +16,15 @@ BEGIN
     COMBOBOX 114, 71, 93, 100, 96, 0x50210003
     CONTROL "Show Quick Launch", 115, "Button", 0x50010003, 18, 114, 194, 12
     LTEXT "Right-click a shortcut to change its icon or colour.", -1, 18, 130, 234, 12
-    GROUPBOX "Preview pane", -1, 9, 154, 252, 110
-    LTEXT "Tick a heading to select a whole group, or choose individual file types. Unticked types show details only.", -1, 18, 169, 232, 25
-    PUSHBUTTON "Select all", 121, 18, 197, 62, 17
-    PUSHBUTTON "Clear all", 122, 85, 197, 62, 17
-    PUSHBUTTON "All except Office", 123, 152, 197, 99, 17
-    LTEXT "Office previews start a separate process. Exclude them for faster browsing.", -1, 18, 222, 232, 24
-    LTEXT "", 124, 18, 248, 232, 12
+    GROUPBOX "Preview pane", -1, 9, 154, 252, 62
+    LTEXT "Tick a heading to select a group or choose individual types.", -1, 18, 166, 232, 12
+    PUSHBUTTON "Select all", 121, 18, 180, 62, 17
+    PUSHBUTTON "Clear all", 122, 85, 180, 62, 17
+    PUSHBUTTON "All except Office", 123, 152, 180, 99, 17
+    LTEXT "", 124, 18, 200, 232, 12
+    GROUPBOX "Windows integration", 130, 9, 219, 252, 45
+    CONTROL "Open folders and drives in &Rivet by default", 128, "Button", 0x50010003, 18, 231, 233, 12
+    CONTROL "Open Rivet with &Win+E", 129, "Button", 0x50010003, 18, 246, 233, 12
     GROUPBOX "Preview file types", -1, 269, 6, 252, 258
     GROUPBOX "Multimedia", -1, 9, 267, 512, 57
     // PREVIEW_EXTENSIONS

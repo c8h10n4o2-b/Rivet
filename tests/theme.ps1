@@ -53,6 +53,10 @@ function Test-ComboTheme {
     Assert-Result ($dlg -ne 0 -and [Probe]::IsWindowVisible($dlg)) 'Missing visible Preferences'
     try {
         Assert-Palette $dlg 'Preferences'
+        foreach($id in 128,129) {
+            $option=[Probe]::GetDlgItem($dlg,$id)
+            Assert-Result ($option -ne 0 -and [Probe]::IsWindowVisible($option) -and ![Probe]::IsWindowEnabled($option)) "Portable shell option $id must be visible and disabled"
+        }
         $cb=[Probe]::GetDlgItem($dlg,114)
         $info=New-Object 'Probe+ComboInfo'
         $info.size=[Runtime.InteropServices.Marshal]::SizeOf($info)

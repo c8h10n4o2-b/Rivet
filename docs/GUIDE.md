@@ -2,9 +2,28 @@
 
 [Back to Rivet](../README.md) · [Download and run Rivet](../README.md#download)
 
+## Installation and removal
+
+[Download RivetSetup.exe](../README.md#download) and run it from **Downloads**. Select **Install** to add Rivet to your Start menu. You can also tick **Create a desktop shortcut** or clear **Open Rivet after installation**. Setup installs Rivet for your Windows account at `%LOCALAPPDATA%\Programs\Rivet\Rivet.exe`. You can delete the downloaded installer afterwards.
+
+If you already use the standalone version, close it first. Installed Rivet uses your existing settings in `%LOCALAPPDATA%\Rivet`. [Portable settings](#layout) stay with the portable copy. Keep that copy in a separate folder.
+
+Use [Download & restart](#updates) in Rivet for future updates. To uninstall, close Rivet, open **Settings → Apps → Installed apps**, find **Rivet** and select **… → Uninstall**. Setup removes the Windows integration it still controls. Your settings and favourites stay on this computer. Remove any separate PowerToys remapping yourself.
+
+## Windows integration
+
+Choose either option during installation or press **Ctrl+,** in installed Rivet to open **User Preferences**. Under **Windows integration**, tick or clear either box and select **OK**. **Cancel** leaves Windows unchanged. Both options start off and apply only to your Windows account.
+
+- **Open folders and drives in Rivet by default** changes the default action for ordinary file system folders and drives. Try double-clicking a folder on the desktop. Clearing the box restores the previous action wherever Rivet is still the default.
+- **Open Rivet with Win+E** redirects the Windows Explorer launch action. Clear the box to restore the Windows shortcut. If another application has already customised this action, remove that override first.
+
+Windows still runs the desktop, taskbar, special locations such as the Recycle Bin, and Open and Save dialogs. Apps that start Explorer directly can still open Explorer. Windows versions and policies can affect which actions are redirected. If a change is delayed, sign out and back in. Remove any PowerToys **Win+E** remapping before testing.
+
+Standalone copies show these options disabled. To launch a standalone copy quickly, pin it to the first position on the taskbar and press **Win+1**.
+
 ## Launch Rivet with PowerToys
 
-By default, **Win+E** opens File Explorer. You can use [Microsoft PowerToys Keyboard Manager](https://learn.microsoft.com/en-us/windows/powertoys/keyboard-manager) to open Rivet with the same keys. This is optional. For a shortcut without extra software, [pin Rivet to the taskbar](../README.md#use-rivet-as-your-everyday-file-manager) and use **Win+1**.
+If Windows ignores the built-in Win+E option, clear it in Rivet first. You can then use [Microsoft PowerToys Keyboard Manager](https://learn.microsoft.com/en-us/windows/powertoys/keyboard-manager) to open Rivet with the same keys.
 
 1. [Install Microsoft PowerToys](https://learn.microsoft.com/en-us/windows/powertoys/install) if needed. Open **PowerToys Settings**, select **Keyboard Manager** and enable it.
 2. Select **Open editor**, then **Add new remapping**. If you see the classic controls, select **Try the new editor** first.

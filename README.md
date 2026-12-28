@@ -17,22 +17,24 @@
 
 ## Download
 
-**Windows 11 x64 · One executable · No installer or administrator access required**
+**Windows 11 x64 · No administrator access required**
 
-> **Rivet 1.0.0 is in review.** There is no executable to download yet. Follow these steps once the first release is available.
+> **Rivet 1.0.0 is in review.** Downloads will be available after the first release.
 
-### Download and run Rivet
+### Install Rivet (recommended)
 
-1. Open [Rivet releases](https://github.com/c8h10n4o2-b/Rivet/releases) and choose the release marked **Latest**. Expand **Assets** and select **Rivet.exe**. That's the only file you need to run Rivet. The **Source code** archives are for developers.
-2. Open File Explorer, press **Ctrl+L**, paste `%LOCALAPPDATA%` and press **Enter**. Open the `Programs` folder, creating it first if needed.
-3. Inside `Programs`, create a folder named `Rivet`. Move `Rivet.exe` from **Downloads** into that folder.
-4. Double-click **Rivet.exe** in its new folder. Leave it at `%LOCALAPPDATA%\Programs\Rivet\Rivet.exe` so your shortcuts and [in-place updates](docs/GUIDE.md#updates) keep working.
+1. Open [Rivet releases](https://github.com/c8h10n4o2-b/Rivet/releases), find **Latest** and download **RivetSetup.exe** under **Assets**.
+2. Run **RivetSetup.exe** from **Downloads**. Choose your shortcuts and [Windows integration](docs/GUIDE.md#windows-integration), then select **Install**.
+
+Rivet opens automatically by default. Next time, open **Start**, type **Rivet** and press **Enter**. [Setup and removal](docs/GUIDE.md#installation-and-removal)
+
+**Prefer a portable copy?** Download **Rivet.exe** from the same release and run it from a writable folder. To keep [settings beside the executable](docs/GUIDE.md#layout), start it with `--portable`.
 
 ### Use Rivet as your everyday file manager
 
-While Rivet is open, right-click its taskbar icon and choose **Pin to taskbar**. Drag it to the first pinned app position. Press **Win+1** to open Rivet or switch back to it.
+During setup, tick **Open folders and drives in Rivet by default** and **Open Rivet with Win+E**. Both are optional and apply only to your Windows account.
 
-Prefer **Win+E**? Follow the [optional PowerToys steps](docs/GUIDE.md#launch-rivet-with-powertoys) to make that shortcut open Rivet. Rivet doesn't register as a system-wide default file manager. Double-clicking a folder on the Windows desktop still opens File Explorer.
+To change either choice later, press **Ctrl+,** in Rivet, find **Windows integration** in **User Preferences** and select **OK** after making your changes. [See what changes and how to switch back](docs/GUIDE.md#windows-integration). Windows still handles special locations and file dialogs.
 
 ## Get started
 

@@ -1,5 +1,7 @@
 # Rivet 1.0.0 private review
 
+The [Windows integration checks](docs/RELEASE.md#windows-integration-checks) distinguish simulated association changes from live desktop tests. Run `cargo test --locked integration::` to exercise independent choices, previous folder actions, conflicts with other applications, failed writes and Windows path quoting. Packaging runs the installer in a disposable folder with shell registration disabled. The theme suite checks that both Windows integration options are visible and disabled in a standalone copy.
+
 The Windows x64 build includes a version-specific source address, MPL 2.0 and third-party notices in **About Rivet**. The desktop test compared the full text in both panels to the repository files, switched back to the licence and checked the source URL. The guide screenshots use a synthetic photo catalogue and a separate portable profile.
 
 The main regression suite passed with 20,000 entries across eight views. The notification, playback and theme checks also passed. Early runs missed the favourite icon menu and sampled a preferences window before it was visible. The tests now wait for the Windows controls before checking them. The six isolated update scenarios below passed with the new binary resources.

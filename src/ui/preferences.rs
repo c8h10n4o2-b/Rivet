@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::integration::{Options, Shell};
 use crate::preview_types::{GROUPS, OFFICE, heading, item};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 
@@ -129,6 +130,7 @@ unsafe fn load(h: H, p: &Preferences) {
 }
 struct DialogState {
     draft: Preferences,
+    shell: Option<(Shell, Options)>,
     mode: u8,
     dark: bool,
 }
@@ -140,7 +142,7 @@ pub(super) unsafe fn appearance(h: H, mode: u8) -> bool {
     while !child.is_null() {
         if !dark {
             SetWindowTheme(child, null(), null());
-        } else if GetDlgCtrlID(child) == -1
+        } else if matches!(GetDlgCtrlID(child), -1 | 130)
             && GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK == BS_GROUPBOX
         {
             // The themed group box ignores WM_CTLCOLORSTATIC for its caption.
@@ -190,6 +192,17 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
             );
         }
         load(h, &(*state).draft);
+        if let Some((_, options)) = &(*state).shell {
+            send(GetDlgItem(h, 128), BM_SETCHECK, options.folders as _, 0);
+            send(GetDlgItem(h, 129), BM_SETCHECK, options.win_e as _, 0);
+        } else {
+            set(
+                GetDlgItem(h, 130),
+                "Windows integration (requires installation)",
+            );
+            EnableWindow(GetDlgItem(h, 128), 0);
+            EnableWindow(GetDlgItem(h, 129), 0);
+        }
         return 1;
     }
     if m == WM_CLOSE {
@@ -217,6 +230,20 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
     let p = &raw mut (*state).draft;
     match (w & 65535) as i32 {
         IDOK => {
+            if let Some((shell, original)) = &(*state).shell {
+                let folders = checked(h, 128);
+                let win_e = checked(h, 129);
+                let changes = (
+                    (folders != original.folders).then_some(folders),
+                    (win_e != original.win_e).then_some(win_e),
+                );
+                if changes != (None, None)
+                    && let Err(e) = shell.apply(changes.0, changes.1)
+                {
+                    error(h, format!("Could not change Windows integration.\n\n{e}"));
+                    return 1;
+                }
+            }
             let idx = send(GetDlgItem(h, 114), CB_GETCURSEL, 0, 0) as usize;
             (*p).size = *SIZES.get(idx).unwrap_or(&16);
             save_types(h, &mut *p);
@@ -252,6 +279,9 @@ unsafe extern "system" fn dialog(h: H, m: u32, w: usize, l: isize) -> isize {
         116 => {
             *p = Preferences::default();
             load(h, &*p);
+            for id in [128, 129] {
+                send(GetDlgItem(h, id), BM_SETCHECK, 0, 0);
+            }
         }
         _ => return 0,
     }
@@ -262,6 +292,7 @@ impl App {
         unsafe {
             let mut state = DialogState {
                 draft: self.cfg.preferences.clone(),
+                shell: Shell::installed().and_then(|s| s.options().ok().map(|o| (s, o))),
                 mode: self.cfg.theme,
                 dark: false,
             };

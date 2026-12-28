@@ -9,24 +9,35 @@
 
 ## Signing a release
 
-Use PowerShell 7.2 or later with the Windows development environment loaded and a clean checkout. Commit the intended source and release notes before preparing the package.
+Use PowerShell 7.2 or later with the Windows development environment loaded and a clean checkout. Add [Inno Setup 7](https://jrsoftware.org/inno-setup) (tested with 7.1.1) to PATH or pass the full path to `ISCC.exe` with `-Compiler`. Only release packaging needs this compiler. Commit the intended source and release notes before preparing the package.
 
 ```powershell
 .\scripts\Rivet-Release.ps1 -NotesFile .\RELEASE-NOTES.md
 ```
 
-This runs tests, builds x64 Windows Rivet, signs the binary and manifest, checks the package with the native verifier and leaves seven files under `dist\Rivet-<version>`. It never pushes, tags or publishes. Keep the Windows product version, Cargo version and GitHub tag in sync. Use a new version for each published build.
+This runs tests, builds x64 Windows Rivet, signs the binary and manifest, checks the package with the native verifier and builds `RivetSetup.exe` around the same executable. It leaves eight files under `dist\Rivet-<version>`. It never pushes, tags or publishes. Keep the Windows product version, Cargo version and GitHub tag in sync. Use a new version for each published build.
+
+The installer test redirects shortcuts and program files into a fresh folder under `target` and skips Windows uninstall registration. It checks the installed hash, shortcuts, reinstall, portable folder protection, downgrade refusal and removal. Before release, test the final installer in a disposable Windows 11 account. Check the Start menu, optional desktop shortcut, launch, in-app update and removal through **Settings → Apps → Installed apps**. Confirm settings survive a reinstall. The Rivet update signature covers the application. The installer has a separate checksum and currently lacks Windows Authenticode signing.
 
 To preserve a previous unpublished candidate, specify a new output directory with `-Output`. Compare the manifest's `source_commit` with the reviewed Git revision. Distribute only the package built from that revision.
+
+## Windows integration checks
+
+The automated installer test checks all four combinations of the optional tasks without changing the desktop account. Rust tests use an in-memory registry. Verify the following in a disposable Windows 11 x64 account before publication.
+
+1. Leave both options off. Check that a desktop folder and Win+E still open Explorer.
+2. In User Preferences, select both and cancel. Verify no change. Enable each separately and confirm the state after restarting Rivet. Check a folder with spaces, a drive root, Win+E, the Recycle Bin and an Open dialog.
+3. Clear both options and verify the earlier actions return. Install with both selected, then turn one off in Preferences and reinstall. Check that setup does not silently turn it on again.
+4. Switch the default to another application and uninstall Rivet. Verify that the new choice survives and remaining Rivet actions are removed. Repeat with a pre-existing Win+E override and confirm Rivet leaves it alone.
 
 ## Publication
 
 For a private review, leave the repository private and hold the tag and release. The updater makes unauthenticated requests, so it cannot deliver a private release. The version-specific source address becomes available when the matching tag is accessible.
 
-After explicit release approval, publish the seven files under the matching stable tag at `c8h10n4o2-b/Rivet`. They are `Rivet.exe`, `Rivet.exe.sig`, `Rivet-trust.json`, `Rivet-trust.sig`, `Rivet-manifest.json`, `Rivet-manifest.sig` and `SHA256SUMS.txt`. The checksum list is for independent inspection. Do not reformat the signed JSON or change the executable after signing.
+After explicit release approval, publish the eight files under the matching stable tag at `c8h10n4o2-b/Rivet`. They are `RivetSetup.exe`, `Rivet.exe`, `Rivet.exe.sig`, `Rivet-trust.json`, `Rivet-trust.sig`, `Rivet-manifest.json`, `Rivet-manifest.sig` and `SHA256SUMS.txt`. The checksum list is for independent inspection. Do not reformat the signed JSON or change the executable after signing.
 
 Link to the source for that exact tag and the MPL 2.0 text from the release page. Verify the links and downloads without an authenticated GitHub session and compare every downloaded asset with its local counterpart.
 
-For the first public release, verify `https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/Rivet.exe` against the signed package. Once it works, replace the review notice in the [README Download section](../README.md#download) with that link. Keep the manual **Assets** instructions for users who want a specific release.
+For the first public release, verify both `https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/RivetSetup.exe` and `https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/Rivet.exe` against the local package. Replace the [README review notice](../README.md#download) with a prominent installer link and a secondary standalone link. Keep the manual **Assets** instructions for users who want a specific release.
 
 See [RECOVERY.md](../RECOVERY.md) for key backup, disaster recovery and rotation. Treat the entire `.rivet-signing` directory as confidential. It is excluded from source control.
