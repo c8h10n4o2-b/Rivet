@@ -169,6 +169,7 @@ pub fn run(exe: PathBuf) -> io::Result<()> {
     thread::Builder::new().spawn(move || {
         while rx.recv().is_ok() {
             if Command::new(&exe)
+                .arg("--this-pc")
                 .current_dir(exe.parent().unwrap())
                 .spawn()
                 .is_err()

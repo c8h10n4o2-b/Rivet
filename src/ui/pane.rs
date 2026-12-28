@@ -101,7 +101,9 @@ impl App {
                     }
                 })
                 .unwrap_or_default();
-            if crate::network::share(&row.path).is_some() {
+            if crate::model::drive_root(&row.path) {
+                format!("{}\r\n{}\r\n{}", row.name, row.kind, row.path.display())
+            } else if crate::network::share(&row.path).is_some() {
                 format!("{}\r\nNetwork share\r\n{}", row.name, row.path.display())
             } else {
                 format!(

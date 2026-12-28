@@ -11,6 +11,7 @@ To repeat the desktop checks from the repository root after building, set the Ca
 ```powershell
 $exe = '.\target\x86_64-pc-windows-gnullvm\release\rivet.exe'
 pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $exe
+pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $exe -LaunchOnly
 pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $exe -ThemeOnly
 pwsh -NoProfile -File .\tests\qualify.ps1 -Exe $exe -MediaOnly
 $test = cargo test --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.profile.test -and $_.executable -and $_.target.name -eq 'rivet' }

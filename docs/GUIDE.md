@@ -14,8 +14,10 @@ Use [Download & restart](#updates) in Rivet for future updates. To uninstall, cl
 
 Choose either option during installation or press **Ctrl+,** in installed Rivet to open **User Preferences**. Under **Windows integration**, tick or clear either box and select **OK**. **Cancel** leaves Windows unchanged. Both options start off and apply only to your Windows account.
 
-- **Open folders and drives in Rivet by default** changes the default action for ordinary file system folders and drives. Try double-clicking a folder on the desktop. Clearing the box restores the previous action wherever Rivet is still the default.
-- **Open Rivet with Win+E** starts `RivetShortcut.exe` now and at sign-in. This optional helper runs in the background so the shortcut works even with all Rivet windows closed. Clear the box and select **OK** to stop the helper and remove its startup entry.
+- **Open folders and drives in Rivet by default** opens desktop folders and drives in a new tab in the frontmost Rivet window. If the window is minimised, Rivet restores it. Use **Ctrl+N** when you want a separate window. Clearing the box restores the previous action wherever Rivet is still the default.
+- **Open Rivet with Win+E** opens a new **This PC** tab for each press. When Rivet is closed, it opens on **This PC** and keeps your restored tabs. The option starts `RivetShortcut.exe` now and at sign-in. Clear the box and select **OK** to stop the helper and remove its startup entry.
+
+You can also select **This PC** in the sidebar. Double-click a drive to browse it and use **Up** at the root of a drive to return to **This PC**. Press **F5** to refresh the drive list.
 
 The helper uses a Windows keyboard hook to recognise Win+E. It passes other shortcuts through and does not log, store or transmit what you type. If the shortcut stops working, check for `RivetShortcut.exe` in Task Manager, remove competing remappings and turn the option off and back on in Rivet. If it only fails after sign-in, check **Startup apps** in Task Manager. Setup refreshes the helper when you reinstall. In-app updates replace the main executable only.
 
@@ -95,7 +97,7 @@ Drag the dotted vertical grip between the folder browser and file list to resize
 
 The **Appearance** command cycles through **System**, **Light** and **Dark** for all windows opened with Ctrl+N. System follows the Windows app colour setting. Context menus, submenus and the User Preferences dropdown follow the same choice. Windows manages its own dialogs, including the font and colour pickers.
 
-The default settings file is `%LOCALAPPDATA%\Rivet\rivet.json`. For portable settings use `Rivet.exe --portable` or place an empty `Rivet.portable` next to the executable. This writes `rivet.json` beside it. Settings contain local path history for open tabs and favourites. Keep them private. A folder argument starts with that folder.
+The default settings file is `%LOCALAPPDATA%\Rivet\rivet.json`. For portable settings use `Rivet.exe --portable` or place an empty `Rivet.portable` next to the executable. This writes `rivet.json` beside it. Settings contain local path history for open tabs and favourites. Keep them private. A folder argument or `--this-pc` opens a new tab if a window using the same settings is already running.
 
 ## Search
 

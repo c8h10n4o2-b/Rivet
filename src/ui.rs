@@ -4,6 +4,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 mod about;
 mod divider;
+mod launch;
 mod pane;
 mod playback;
 use pane::*;
@@ -39,7 +40,6 @@ use windows_sys::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        Storage::FileSystem::*,
         System::{LibraryLoader::*, Registry::*},
         UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
@@ -235,6 +235,7 @@ enum Event {
     Query,
     Select,
     Tab(usize),
+    OpenTab(PathBuf),
     Go(usize),
     Expand(usize, isize),
     Drag,
@@ -272,6 +273,7 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
     }
     let v = &*v;
     match m {
+        WM_COPYDATA => return launch::receive(h, l),
         WM_CLOSE => push(h, Event::Close),
         WM_MOVE | WM_SIZE => {
             if !v.badge.is_null() {
@@ -775,6 +777,7 @@ impl App {
         let icon_size = a.px(16);
         a.view.icons.attach(l, icon_size);
         a.change_view(a.layout.view);
+        launch::register(hwnd);
         if !restoring {
             ShowWindow(hwnd, if a.layout.max { SW_MAXIMIZE } else { SW_SHOW });
             focus(l);
@@ -954,14 +957,16 @@ impl App {
             }
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, folders);
-        let drives_root = self.group("Drives", tree::DRIVE);
+        let pc = self.tree.len();
+        self.tree.push(THIS_PC.into());
+        self.expanded.insert(pc);
+        let drives_root = self.special(TVI_ROOT, "This PC", pc as _, true, tree::DRIVE);
         self.branches.drives = drives_root;
-        let drives = unsafe { GetLogicalDrives() };
-        for i in 0..26 {
-            if drives & (1 << i) != 0 {
-                let d = format!("{}:\\", (65 + i) as u8 as char);
-                self.node_image(drives_root, d.clone().into(), d, tree::DRIVE);
-            }
+        self.branches
+            .record(drives_root, &self.tree[pc], drives_root);
+        for drive in drives() {
+            let name = label(&drive);
+            self.node_image(drives_root, drive, name, tree::DRIVE);
         }
         send(self.c[TREE], TVM_EXPAND, TVE_EXPAND as _, drives_root);
         if !self.follow_pending {
@@ -1089,12 +1094,15 @@ impl App {
         };
         self.delay = None;
         let t = self.tab();
-        set(self.c[ADDR], &t.path);
+        set(self.c[ADDR], address(&t.path));
         set(self.c[QUERY], &t.query);
         let server = network::server(&t.path).is_some();
+        let pc = this_pc(&t.path);
         set(
             self.c[MODE],
-            if server {
+            if pc {
+                "Drives"
+            } else if server {
                 "Shares"
             } else if t.recursive {
                 "Subtree"
@@ -1115,8 +1123,8 @@ impl App {
             ),
         );
         unsafe {
-            EnableWindow(self.c[MODE], (!server) as _);
-            EnableWindow(self.c[UP], (!server) as _);
+            EnableWindow(self.c[MODE], (!server && !pc) as _);
+            EnableWindow(self.c[UP], (!server && !pc) as _);
             EnableWindow(self.c[BACK], (!t.back.is_empty()) as _);
             EnableWindow(self.c[NEXT], (!t.next.is_empty()) as _);
         }
@@ -1382,6 +1390,10 @@ impl App {
         if files.is_empty() {
             return;
         }
+        if this_pc(&dest) {
+            error(self.h, "Open a drive before transferring files.");
+            return;
+        }
         if network::server(&dest).is_some() {
             error(self.h, "Open a network share before transferring files.");
             return;
@@ -1436,7 +1448,7 @@ impl App {
         let text = read(self.c[ADDR]);
         if let Some((new, files)) = self.prompt.take() {
             self.arrange();
-            set(self.c[ADDR], &self.tab().path);
+            set(self.c[ADDR], address(&self.tab().path));
             focus(self.c[LIST]);
             if apply {
                 let name = text.to_string_lossy().into_owned();
@@ -1468,9 +1480,19 @@ impl App {
             let mut items: Vec<(usize, String, bool)> = vec![];
             let mut add = |id, title: &str, check| items.push((id, title.into(), check));
             match which {
-                ITEMS if network::server(&self.tab().path).is_some() => {
+                ITEMS
+                    if this_pc(&self.tab().path) || network::server(&self.tab().path).is_some() =>
+                {
                     add(OPEN, "Open\tEnter", false);
-                    add(NEWTAB, "Open share in new tab", false);
+                    add(
+                        NEWTAB,
+                        if this_pc(&self.tab().path) {
+                            "Open drive in new tab"
+                        } else {
+                            "Open share in new tab"
+                        },
+                        false,
+                    );
                     add(PATH, "Copy path\tCtrl+Shift+C", false);
                     add(REFRESH, "Refresh\tF5", false);
                 }
@@ -1669,7 +1691,9 @@ impl App {
             }
             EXIT => push(h, Event::Close),
             UP => {
-                if let Some(parent) = network::parent(&p) {
+                if drive_root(&p) {
+                    self.go(THIS_PC.into())
+                } else if let Some(parent) = network::parent(&p) {
                     self.go(parent)
                 }
             }
@@ -1682,6 +1706,11 @@ impl App {
                 self.follow_pending = true;
                 self.roots();
                 self.navigate()
+            }
+            MODE | PASTE | CUT | COPY | DELETE | RENAME | MKDIR | WITH | PROP if this_pc(&p) => {
+                self.info =
+                    "Open a drive to work with files. Ctrl+Shift+C copies a drive path.".into();
+                self.status()
             }
             MODE | PASTE | CUT | COPY | DELETE | RENAME | MKDIR | WITH | PROP
                 if network::server(&p).is_some() =>
@@ -1887,7 +1916,7 @@ impl App {
                     set(self.c[QUERY], "");
                     focus(self.c[LIST])
                 } else {
-                    set(self.c[ADDR], &self.tab().path);
+                    set(self.c[ADDR], address(&self.tab().path));
                     focus(self.c[LIST])
                 }
                 return true;
@@ -2035,6 +2064,13 @@ impl App {
                         self.timer(20)
                     }
                 }
+                Event::OpenTab(path) => {
+                    if IsIconic(self.h) != 0 {
+                        ShowWindow(self.h, SW_RESTORE);
+                    }
+                    SetForegroundWindow(self.h);
+                    self.add(Tab::new(path));
+                }
                 Event::Tab(i) => {
                     if i != self.cfg.active {
                         self.switch(i)
@@ -2079,7 +2115,10 @@ impl App {
                         )
                     }
                 }
-                Event::Drag if network::server(&self.tab().path).is_none() => {
+                Event::Drag
+                    if !this_pc(&self.tab().path)
+                        && network::server(&self.tab().path).is_none() =>
+                {
                     self.drag = self.files();
                     if !self.drag.is_empty() {
                         SetCapture(self.h);
@@ -2106,6 +2145,7 @@ impl Drop for App {
         unsafe {
             self.player.session = None;
             self.tree_stop.store(true, Ordering::Relaxed);
+            launch::unregister(self.h);
             SetWindowLongPtrW(self.h, GWLP_USERDATA, 0);
             if !self.tooltip.is_null() {
                 DestroyWindow(self.tooltip);
@@ -2205,6 +2245,8 @@ pub fn run() {
         for s in std::env::args_os().skip(if resume.is_some() { 2 } else { 1 }) {
             if s == "--portable" {
                 portable = true
+            } else if s == "--this-pc" {
+                arg = Some(THIS_PC.into())
             } else if let Ok(p) = network::resolve(None, s.as_ref()) {
                 arg = Some(p)
             }
@@ -2220,13 +2262,30 @@ pub fn run() {
         use std::hash::{Hash, Hasher};
         let mut key = std::hash::DefaultHasher::new();
         path.to_string_lossy().to_lowercase().hash(&mut key);
-        let handle = format!("Local\\Rivet-{:016x}", key.finish());
+        let profile = (key.finish() as usize).max(1);
+        let handle = format!("Local\\Rivet-{profile:016x}");
         let mutex =
             windows_sys::Win32::System::Threading::CreateMutexW(null(), 0, wide(handle).as_ptr());
         let secondary = mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS;
         if resume.is_some() && secondary {
             return;
         }
+        if secondary
+            && let Some(p) = &arg
+            && launch::forward(profile, p)
+        {
+            if !mutex.is_null() {
+                CloseHandle(mutex);
+            }
+            if _ole.is_ok() {
+                windows::Win32::System::Ole::OleUninitialize()
+            }
+            return;
+        }
+        if !secondary {
+            launch::PROFILE.set(profile);
+        }
+        let restore_before_pc = arg.as_deref().is_some_and(this_pc) && path.is_file();
         let (mut cfg, file) = match Config::read(&path) {
             Err(_) if resume.is_some() => return,
             Ok(c) => (c, Some(path)),
@@ -2244,8 +2303,15 @@ pub fn run() {
             cfg.tabs = vec![Tab::new(arg.unwrap_or_else(home))];
             cfg.active = 0
         } else if let Some(p) = arg {
-            cfg.tabs = vec![Tab::new(p)];
-            cfg.active = 0
+            if restore_before_pc {
+                if !this_pc(&cfg.tabs[cfg.active].path) {
+                    cfg.active = cfg.tabs.len();
+                    cfg.tabs.push(Tab::new(p));
+                }
+            } else {
+                cfg.tabs = vec![Tab::new(p)];
+                cfg.active = 0
+            }
         }
         let mut apps = if let Some(s) = resume.as_mut() {
             let mut apps = Vec::new();

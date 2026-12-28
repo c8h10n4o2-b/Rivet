@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Exercise only the copy of the binary and synthetic data created below.
-param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked","BadManifest")][string]$InstallTest)
+param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[switch]$LaunchOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked","BadManifest")][string]$InstallTest)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
 $base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'
@@ -35,6 +35,7 @@ public static IntPtr Dialog(int id){IntPtr h=IntPtr.Zero;int p;while((h=FindWind
 [DllImport("kernel32.dll",SetLastError=true)]static extern bool K32GetProcessMemoryInfo(IntPtr h, [Out] ulong[] buffers, int cb);
 public static ulong PrivateWS(IntPtr h){ulong[] a=new ulong[12];if(!K32GetProcessMemoryInfo(h,a,96))throw new System.ComponentModel.Win32Exception();return a[10];}
 [DllImport("user32")] public static extern bool IsZoomed(IntPtr h);
+[DllImport("user32")] public static extern bool IsIconic(IntPtr h);
 [DllImport("user32")]public static extern IntPtr GetDlgItem(IntPtr h,int i);
 [DllImport("user32")]public static extern IntPtr FindWindowEx(IntPtr p, IntPtr prev,string cls,string title);
 [DllImport("user32")]public static extern int GetWindowThreadProcessId(IntPtr h,out int p);
@@ -63,7 +64,7 @@ do{$h=[Probe]::Find($p.Id,0);if($h -eq 0){Start-Sleep -Milliseconds 5}}while(($h
 if (($h -eq 0)){throw "No window exit $($p.ExitCode) main $($p.MainWindowTitle)"}
 $first=$timer.Elapsed.TotalMilliseconds;[void][Probe]::ShowWindow($h,5)
 $bar=[Probe]::GetDlgItem($h,26)
-do{Start-Sleep -Milliseconds 5; $bar=[Probe]::GetDlgItem($h,26);$s=[Probe]::Text($bar)}while($s -notmatch 'Folder|inaccessible' -and $timer.ElapsedMilliseconds -lt 5000)
+do{Start-Sleep -Milliseconds 5; $bar=[Probe]::GetDlgItem($h,26);$s=[Probe]::Text($bar)}while($s -notmatch 'Folder|This PC|inaccessible' -and $timer.ElapsedMilliseconds -lt 5000)
 "HWND $h first $first ms ready $($timer.Elapsed.TotalMilliseconds) ms; $s" | Write-Host
 $script:ready=$timer.Elapsed.TotalMilliseconds;$script:procR=$p;$script:h=$h;$script:bar=$bar
 }
@@ -109,6 +110,7 @@ try{
  if($InstallTest){. "$PSScriptRoot\install.ps1";return}
  if($UpdatesOnly){. "$PSScriptRoot\updates.ps1";return}
  if($ThemeOnly){. "$PSScriptRoot\theme.ps1";return}
+ if($LaunchOnly){. "$PSScriptRoot\launch.ps1";return}
  if($MediaOnly){. "$PSScriptRoot\media.ps1";return}
  Write-Host 'Preparing synthetic fixtures'
  # A synthetic Internet-zone file must be rejected before Office receives it.

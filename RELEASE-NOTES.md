@@ -1,6 +1,7 @@
 Rivet 1.0.0
 
 • Browse local drives, network shares and synced folders in a native Windows tabbed interface.
+• Open desktop folders in new tabs and use Win+E to see your drives in This PC. Enable either option in Setup or User Preferences.
 • Find files using instant filtering or recursive search.
 • Restore your layout, pinned tabs and favourite folders.
 • Preview supported documents, images, audio and video.

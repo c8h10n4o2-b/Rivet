@@ -41,7 +41,36 @@ pub fn home() -> PathBuf {
         .map(Into::into)
         .unwrap_or_else(|| PathBuf::from(r"C:\"))
 }
+// Shell namespace identifier, never passed to filesystem operations. Unlike
+// the display label, this cannot collide with a real folder named "This PC".
+pub const THIS_PC: &str = "shell:MyComputerFolder";
+pub fn this_pc(p: &Path) -> bool {
+    p.as_os_str() == THIS_PC
+}
+pub fn address(p: &Path) -> &OsStr {
+    if this_pc(p) {
+        OsStr::new("This PC")
+    } else {
+        p.as_os_str()
+    }
+}
+pub fn drive_root(p: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    p.parent().is_none()
+        && p.is_absolute()
+        && matches!(p.components().next(), Some(Component::Prefix(c))
+            if matches!(c.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+}
+pub fn drives() -> impl Iterator<Item = PathBuf> {
+    let mask = unsafe { GetLogicalDrives() };
+    (b'A'..=b'Z')
+        .filter(move |letter| mask & (1 << (letter - b'A')) != 0)
+        .map(|letter| PathBuf::from(format!("{}:\\", letter as char)))
+}
 pub fn label(p: &Path) -> String {
+    if this_pc(p) {
+        return "This PC".into();
+    }
     p.file_name()
         .or_else(|| crate::network::share(p).map(|(_, name)| name))
         .unwrap_or(p.as_os_str())
@@ -56,7 +85,9 @@ mod path16 {
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PathBuf, D::Error> {
         let v = Vec::<u16>::deserialize(d)?;
         let p = PathBuf::from(OsString::from_wide(&v));
-        if v.contains(&0) || (!p.is_absolute() && crate::network::server(&p).is_none()) {
+        if v.contains(&0)
+            || (!this_pc(&p) && !p.is_absolute() && crate::network::server(&p).is_none())
+        {
             return Err(serde::de::Error::custom("Invalid path"));
         }
         Ok(p)
@@ -302,6 +333,23 @@ pub fn settings(portable: bool) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn this_pc_is_a_virtual_root() {
+        use crate::network::{parent, resolve};
+        let pc = Path::new(THIS_PC);
+        assert_eq!(parent(pc), None);
+        assert_eq!(label(pc), "This PC");
+        assert_eq!(resolve(Some(pc), Path::new("..")).unwrap(), pc);
+        assert!(resolve(Some(pc), Path::new("relative")).is_err());
+        let root = resolve(Some(pc), Path::new(r"C:\")).unwrap();
+        assert!(drive_root(&root));
+        assert!(!drive_root(Path::new(r"\\server\share")));
+        assert_eq!(resolve(Some(&root), Path::new("This PC")).unwrap(), pc);
+        assert!(!this_pc(Path::new(r"C:\This PC")));
+        let tab = Tab::new(pc.into());
+        let restored: Tab = serde_json::from_slice(&serde_json::to_vec(&tab).unwrap()).unwrap();
+        assert_eq!(restored.path, pc);
+    }
     #[test]
     fn separators() {
         assert_eq!(

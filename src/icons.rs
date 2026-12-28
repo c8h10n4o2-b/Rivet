@@ -38,6 +38,13 @@ impl Drop for Icon {
 }
 fn resolve(key: String) -> Icon {
     let directory = key == "/";
+    let drive = match key.as_str() {
+        "/local" => Some(SIID_DRIVEFIXED),
+        "/network" => Some(SIID_DRIVENET),
+        "/removable" => Some(SIID_DRIVEREMOVE),
+        "/optical" => Some(SIID_DRIVECD),
+        _ => None,
+    };
     let name = if directory || key.is_empty() {
         "Rivet".to_string()
     } else {
@@ -45,23 +52,39 @@ fn resolve(key: String) -> Icon {
     };
     let mut fi = SHFILEINFOW::default();
     unsafe {
-        SHGetFileInfoW(
-            wide(&name).as_ptr(),
-            if directory {
-                FILE_ATTRIBUTE_DIRECTORY
-            } else {
-                FILE_ATTRIBUTE_NORMAL
-            },
-            &mut fi,
-            size_of::<SHFILEINFOW>() as _,
-            SHGFI_ICON | SHGFI_SMALLICON | SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES,
-        );
+        if let Some(id) = drive {
+            let mut info = SHSTOCKICONINFO {
+                cbSize: size_of::<SHSTOCKICONINFO>() as _,
+                ..Default::default()
+            };
+            if SHGetStockIconInfo(
+                id,
+                SHGSI_ICON | SHGSI_SMALLICON | SHGSI_SYSICONINDEX,
+                &mut info,
+            ) >= 0
+            {
+                fi.hIcon = info.hIcon;
+                fi.iIcon = info.iSysImageIndex;
+            }
+        } else {
+            SHGetFileInfoW(
+                wide(&name).as_ptr(),
+                if directory {
+                    FILE_ATTRIBUTE_DIRECTORY
+                } else {
+                    FILE_ATTRIBUTE_NORMAL
+                },
+                &mut fi,
+                size_of::<SHFILEINFOW>() as _,
+                SHGFI_ICON | SHGFI_SMALLICON | SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES,
+            );
+        }
     }
     // Reuse the association index from the synthetic-name lookup. Only the
-    // shared folder slot needs a jumbo bitmap. Bound all other slots at 48px.
+    // shared folder and drive slots need jumbo bitmaps. Bound file types at 48px.
     let large = unsafe {
         use windows::Win32::UI::{Controls::IImageList, Shell::SHGetImageList};
-        let size = if directory {
+        let size = if directory || drive.is_some() {
             SHIL_JUMBO
         } else {
             SHIL_EXTRALARGE
@@ -120,22 +143,32 @@ impl Default for Types {
 }
 impl Types {
     pub fn lookup(&self, row: &Row) -> i32 {
-        if row.dir {
-            return 1;
-        }
-        let key = &row.kind;
-        if row.path.extension().is_none()
-            || key.len() > 48
-            || key.contains(['\\', '/', ':', '*', '?'])
-        {
-            return 0;
-        }
+        let key = if row.dir {
+            if !crate::model::drive_root(&row.path) {
+                return 1;
+            }
+            match row.kind.as_str() {
+                "Network drive" => "/network",
+                "Removable drive" => "/removable",
+                "Optical drive" => "/optical",
+                _ => "/local",
+            }
+        } else {
+            let key = row.kind.as_str();
+            if row.path.extension().is_none()
+                || key.len() > 48
+                || key.contains(['\\', '/', ':', '*', '?'])
+            {
+                return 0;
+            }
+            key
+        };
         let mut data = self.data.borrow_mut();
         if let Some(&slot) = data.slots.get(key) {
             return slot.max(0);
         }
-        if self.tx.try_send(key.clone()).is_ok() {
-            data.slots.insert(key.clone(), -1);
+        if self.tx.try_send(key.to_owned()).is_ok() {
+            data.slots.insert(key.to_owned(), -1);
         }
         0
     }

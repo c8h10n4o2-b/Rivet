@@ -64,7 +64,7 @@ pub fn share(p: &Path) -> Option<(&OsStr, &OsStr)> {
 }
 
 pub fn parent(p: &Path) -> Option<PathBuf> {
-    if server(p).is_some() {
+    if crate::model::this_pc(p) || server(p).is_some() {
         return None;
     }
     if let Some((host, _)) = share(p) {
@@ -77,8 +77,22 @@ pub fn parent(p: &Path) -> Option<PathBuf> {
 }
 
 pub fn resolve(base: Option<&Path>, input: &Path) -> io::Result<PathBuf> {
+    if crate::model::this_pc(input)
+        || (base.is_some() && input.as_os_str().eq_ignore_ascii_case("This PC"))
+    {
+        return Ok(crate::model::THIS_PC.into());
+    }
     let path = match base {
         Some(dir) if !unc(input) && !input.is_absolute() => {
+            if crate::model::this_pc(dir) {
+                if input == Path::new(".") || input == Path::new("..") {
+                    return Ok(dir.to_owned());
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Enter a full path or select a drive.",
+                ));
+            }
             if input == Path::new("..") && share(dir).is_some() {
                 return Ok(parent(dir).unwrap());
             }

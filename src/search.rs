@@ -49,6 +49,53 @@ fn is_cloud(tag: u32) -> bool {
     tag & 0xffff0fff == 0x9000001a
 }
 impl Row {
+    fn drive(path: PathBuf) -> Self {
+        use windows_sys::Win32::System::WindowsProgramming::*;
+        let root = wide(&path);
+        let kind = match unsafe { GetDriveTypeW(root.as_ptr()) } {
+            DRIVE_FIXED => "Local disk",
+            DRIVE_REMOTE => "Network drive",
+            DRIVE_REMOVABLE => "Removable drive",
+            DRIVE_CDROM => "Optical drive",
+            DRIVE_RAMDISK => "RAM disk",
+            _ => "Drive",
+        };
+        // Avoid probing optical media or waking remote servers to draw the list.
+        let mut volume = [0u16; 261];
+        if kind == "Local disk" {
+            unsafe {
+                GetVolumeInformationW(
+                    root.as_ptr(),
+                    volume.as_mut_ptr(),
+                    volume.len() as u32,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    0,
+                );
+            }
+        }
+        let volume = os(&volume);
+        let title = if volume.is_empty() {
+            kind
+        } else {
+            volume.to_str().unwrap_or(kind)
+        };
+        let name = format!("{title} ({}:)", root[0] as u8 as char);
+        Self {
+            path,
+            lower: name.to_lowercase(),
+            name,
+            dir: true,
+            size: 0,
+            kind: kind.into(),
+            modified: 0,
+            date: String::new(),
+            cloud: "",
+            descend: false,
+        }
+    }
     fn share(parent: &Path, name: OsString) -> Self {
         let path = parent.join(&name);
         let name = name.to_string_lossy().into_owned();
@@ -167,6 +214,15 @@ fn first(p: &Path, d: &mut WIN32_FIND_DATAW) -> io::Result<Find> {
     unreachable!()
 }
 pub fn list(p: &Path, stop: &AtomicBool, mut f: impl FnMut(Row)) -> io::Result<()> {
+    if this_pc(p) {
+        for drive in drives() {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            f(Row::drive(drive));
+        }
+        return Ok(());
+    }
     #[cfg(test)]
     if p.starts_with(r"\\rivet-test.invalid\Shared files") {
         return Ok(());
@@ -430,15 +486,21 @@ pub fn start_notifying(
             }
         };
         let server = network::server(&root).is_some();
-        if server && !q.content.is_empty() {
+        let pc = this_pc(&root);
+        if (server || pc) && !q.content.is_empty() {
             let _ = tx.send(Update::Done(
                 vec![],
                 None,
-                "Open a share to search file contents".into(),
+                if pc {
+                    "Open a drive to search file contents"
+                } else {
+                    "Open a share to search file contents"
+                }
+                .into(),
             ));
             return;
         }
-        let deep = !server && recursive && !text.trim().is_empty();
+        let deep = !pc && !server && recursive && !text.trim().is_empty();
         if !q.content.is_empty() {
             indexed(root, q, tx, stop, col, desc);
             return;
@@ -521,7 +583,9 @@ pub fn start_notifying(
             let _ = tx.send(Update::Batch(rows[sent..].to_vec()));
         }
         sort(&mut rows, col, desc);
-        let mut msg = if server {
+        let mut msg = if pc {
+            format!("This PC • {n} drive{}", if n == 1 { "" } else { "s" })
+        } else if server {
             if errors > 0 {
                 format!(r"Cannot list shares • {first_error} • Try a full \\server\share path")
             } else if n == 0 {
