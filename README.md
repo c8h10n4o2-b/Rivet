@@ -19,16 +19,20 @@
 
 **Windows 11 x64 · No administrator access required**
 
-> **Rivet 1.0.0 is in review.** Downloads will be available after the first release.
+**[Download RivetSetup.exe](https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/RivetSetup.exe)** (recommended) · [Standalone Rivet.exe](https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/Rivet.exe) · [Release notes and checksums](https://github.com/c8h10n4o2-b/Rivet/releases/latest)
+
+Windows may show an unknown publisher because these downloads lack Authenticode signatures.
 
 ### Install Rivet (recommended)
 
-1. Open [Rivet releases](https://github.com/c8h10n4o2-b/Rivet/releases), find **Latest** and download **RivetSetup.exe** under **Assets**.
-2. Run **RivetSetup.exe** from **Downloads**. Choose your shortcuts and [Windows integration](docs/GUIDE.md#windows-integration), then select **Install**.
+1. Download and run **RivetSetup.exe** from **Downloads**.
+2. Choose your shortcuts and [Windows integration](docs/GUIDE.md#windows-integration), then select **Install**.
 
 Rivet opens automatically by default. Next time, open **Start**, type **Rivet** and press **Enter**. [Setup and removal](docs/GUIDE.md#installation-and-removal)
 
-**Prefer a portable copy?** Download **Rivet.exe** from the same release and run it from a writable folder. To keep [settings beside the executable](docs/GUIDE.md#layout), start it with `--portable`.
+**Prefer a portable copy?** Run **Rivet.exe** from a writable folder. To keep [settings beside the executable](docs/GUIDE.md#layout), start it with `--portable`.
+
+For a specific version, open [Rivet releases](https://github.com/c8h10n4o2-b/Rivet/releases), choose the version and expand **Assets** to find both downloads.
 
 ### Use Rivet as your everyday file manager
 
