@@ -1,4 +1,12 @@
-# Rivet 1.0.0 private review
+# Rivet 1.0.1 Windows menu checks
+
+Run the menu suite on Windows 11 with a disposable profile. It sends mouse and keyboard messages to its own Rivet window, checks empty space, single and multiple selections, and checks the folder tab command. If the 7-Zip submenu is present, it opens it. When the English **Extract Here** command is available, the suite extracts a synthetic ZIP into its temporary folder and compares the contents.
+
+```powershell
+pwsh -NoProfile -File .\tests\qualify.ps1 -MenuOnly -Exe .\target\x86_64-pc-windows-gnullvm\release\rivet.exe
+```
+
+## Rivet 1.0.0 private review
 
 The [Windows integration checks](docs/RELEASE.md#windows-integration-checks) distinguish simulated association changes from live desktop tests. Run `cargo test --locked integration::` to exercise independent choices, previous folder actions, conflicts with other applications, failed writes and Windows path quoting. Run `cargo test --locked shortcut::` for shortcut matching and the stop event. On a machine that permits desktop creation, `cargo test --locked isolated_shortcut_lifecycle -- --ignored` checks listener startup and shutdown on a separate desktop without sending keystrokes. Packaging checks that both installed executables match the signed image in a disposable folder with shell registration disabled. The theme suite checks that both Windows integration options are visible and disabled in a standalone copy.
 

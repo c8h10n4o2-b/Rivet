@@ -10,6 +10,7 @@ mod playback;
 use pane::*;
 use playback::*;
 mod preferences;
+mod shell_menu;
 mod theme;
 mod toolbar;
 mod tree;
@@ -246,6 +247,7 @@ enum Event {
     ChangeTheme,
     Custom(usize),
     Favourite(Option<POINT>),
+    ItemMenu(POINT, Option<usize>),
 }
 thread_local! {static QUEUE:RefCell<VecDeque<(H,Event)>>=RefCell::new(VecDeque::new());}
 fn push(h: H, e: Event) {
@@ -411,7 +413,21 @@ unsafe extern "system" fn proc(h: H, m: u32, w: usize, l: isize) -> isize {
                         push(h, Event::Cmd(OPEN))
                     }
                 }
-                (LIST, NM_RCLICK) => push(h, Event::Cmd(ITEMS)),
+                (LIST, NM_RCLICK) => {
+                    let mut hit = LVHITTESTINFO {
+                        pt: (*(l as *const NMITEMACTIVATE)).ptAction,
+                        ..Default::default()
+                    };
+                    let test = if v.mode == FileView::Details {
+                        LVM_SUBITEMHITTEST
+                    } else {
+                        LVM_HITTEST
+                    };
+                    let row = send(n.hwndFrom, test, 0, &mut hit as *mut _ as _);
+                    ClientToScreen(n.hwndFrom, &mut hit.pt);
+                    push(h, Event::ItemMenu(hit.pt, usize::try_from(row).ok()));
+                    return 1;
+                }
                 (TABS, TCN_SELCHANGE) => push(
                     h,
                     Event::Tab(send(n.hwndFrom, TCM_GETCURSEL, 0, 0) as usize),
@@ -1474,12 +1490,18 @@ impl App {
         }
     }
 
-    fn menu(&mut self, which: usize) {
+    fn menu(&mut self, which: usize, p: POINT, background: bool) {
         unsafe {
-            let p = pos();
             let mut items: Vec<(usize, String, bool)> = vec![];
             let mut add = |id, title: &str, check| items.push((id, title.into(), check));
             match which {
+                ITEMS if background || send(self.c[LIST], LVM_GETSELECTEDCOUNT, 0, 0) == 0 => {
+                    if !this_pc(&self.tab().path) && network::server(&self.tab().path).is_none() {
+                        add(PASTE, "Paste here\tCtrl+V", false);
+                        add(MKDIR, "New folder\tCtrl+Shift+N", false);
+                    }
+                    add(REFRESH, "Refresh\tF5", false);
+                }
                 ITEMS
                     if this_pc(&self.tab().path) || network::server(&self.tab().path).is_some() =>
                 {
@@ -1497,9 +1519,22 @@ impl App {
                     add(REFRESH, "Refresh\tF5", false);
                 }
                 ITEMS => {
+                    let files = self.files();
+                    let folder = files.len() == 1
+                        && selected(self.c[LIST])
+                            .first()
+                            .and_then(|&i| self.view.rows.get(i))
+                            .is_some_and(|r| r.dir);
+                    if shell_menu::show(self.h, &files, folder, p) {
+                        return;
+                    }
+                    // Keep Rivet operations available for mixed-parent search results
+                    // and locations where the Shell cannot supply a menu.
+                    add(OPEN, "Open\tEnter", false);
+                    if folder {
+                        add(NEWTAB, "Open folder in new tab", false);
+                    }
                     for (id, s) in [
-                        (OPEN, "Open\tEnter"),
-                        (NEWTAB, "Open folder in new tab"),
                         (WITH, "Open with…"),
                         (0, ""),
                         (CUT, "Cut\tCtrl+X"),
@@ -1741,7 +1776,8 @@ impl App {
                 self.roots();
                 self.save(false);
             }
-            MENU | ITEMS | FAV | TABMENU => self.menu(id),
+            ITEMS => self.menu(id, shell_menu::anchor(self.c[LIST]), false),
+            MENU | FAV | TABMENU => self.menu(id, pos(), false),
             DEFAULT => {
                 if (!self.cfg.locked
                     || message(
@@ -1997,6 +2033,19 @@ impl App {
         unsafe {
             match e {
                 Event::Cmd(id) => self.command(id),
+                Event::ItemMenu(p, row) => {
+                    let list = self.c[LIST];
+                    if let Some(i) = row {
+                        if self.view.rows.get(i).is_none() {
+                            return;
+                        }
+                        if !selected(list).contains(&i) {
+                            select(list, -1, 0);
+                            select(list, i as isize, LVIS_SELECTED | LVIS_FOCUSED);
+                        }
+                    }
+                    self.menu(ITEMS, p, row.is_none());
+                }
                 Event::Layout => {
                     self.arrange();
                     if self.layout.preview && self.layout.show_content {

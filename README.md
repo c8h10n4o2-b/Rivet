@@ -9,7 +9,7 @@
   <strong><a href="#download">Download</a></strong> ·
   <a href="docs/GUIDE.md">User guide</a> ·
   <a href="#build-from-source">Build from source</a> ·
-  <a href="RELEASE-NOTES.md">Release notes</a> ·
+  <a href="https://github.com/c8h10n4o2-b/Rivet/releases/latest">Release notes</a> ·
   <a href="LICENSE">MPL 2.0</a>
 </p>
 
@@ -21,7 +21,7 @@
 
 **[Download RivetSetup.exe](https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/RivetSetup.exe)** (recommended) · [Standalone Rivet.exe](https://github.com/c8h10n4o2-b/Rivet/releases/latest/download/Rivet.exe) · [Release notes and checksums](https://github.com/c8h10n4o2-b/Rivet/releases/latest)
 
-Windows may show an unknown publisher because these downloads lack Authenticode signatures.
+**SmartScreen warning** — Windows may show “Windows protected your PC” for a new download. The v1.0.0 installer and standalone app lack Windows publisher signatures. [Check your download](docs/GUIDE.md#check-your-download) before running it.
 
 ### Install Rivet (recommended)
 

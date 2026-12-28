@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Exercise only the copy of the binary and synthetic data created below.
-param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[switch]$LaunchOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked","BadManifest")][string]$InstallTest)
+param([Parameter(Mandatory)][string]$Exe,[switch]$MediaOnly,[switch]$ThemeOnly,[switch]$UpdatesOnly,[switch]$LaunchOnly,[switch]$MenuOnly,[ValidateSet("Success","Rollback","Reject","Cancel","Locked","BadManifest")][string]$InstallTest)
 $qaRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
 $base=Join-Path $qaRoot ("Rivet-QA-"+[guid]::NewGuid())
 $small=Join-Path $base 'Small'
@@ -11,6 +11,10 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class Probe {
+[DllImport("user32")] public static extern int GetMenuItemCount(IntPtr menu);
+[DllImport("user32",CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu,int pos,StringBuilder label,int len,int flags);
+[DllImport("user32")] public static extern IntPtr GetSubMenu(IntPtr menu,int pos);
+[DllImport("user32")] public static extern int GetMenuState(IntPtr menu,int pos,int flags);
 [DllImport("user32")] public static extern IntPtr GetWindow(IntPtr h,int relation);
 [DllImport("user32")] public static extern bool IsWindowEnabled(IntPtr h);
 public static IntPtr Owned(IntPtr owner,string cls){
@@ -111,6 +115,7 @@ try{
  if($UpdatesOnly){. "$PSScriptRoot\updates.ps1";return}
  if($ThemeOnly){. "$PSScriptRoot\theme.ps1";return}
  if($LaunchOnly){. "$PSScriptRoot\launch.ps1";return}
+ if($MenuOnly){. "$PSScriptRoot\menu.ps1";return}
  if($MediaOnly){. "$PSScriptRoot\media.ps1";return}
  Write-Host 'Preparing synthetic fixtures'
  # A synthetic Internet-zone file must be rejected before Office receives it.

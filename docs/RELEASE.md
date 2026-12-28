@@ -17,7 +17,20 @@ Use PowerShell 7.2 or later with the Windows development environment loaded and 
 
 This runs tests, builds x64 Windows Rivet, signs the binary and manifest, checks the package with the native verifier and builds `RivetSetup.exe` around the same executable. It leaves eight files under `dist\Rivet-<version>`. It never pushes, tags or publishes. Keep the Windows product version, Cargo version and GitHub tag in sync. Use a new version for each published build.
 
-The installer test redirects shortcuts and program files into a fresh folder under `target` and skips Windows uninstall registration. It checks the installed hash, shortcuts, reinstall, portable folder protection, downgrade refusal and removal. Before release, test the final installer in a disposable Windows 11 account. Check the Start menu, optional desktop shortcut, launch, in-app update and removal through **Settings → Apps → Installed apps**. Confirm settings survive a reinstall. The Rivet update signature covers the application. The installer has a separate checksum and currently lacks Windows Authenticode signing.
+The installer test redirects shortcuts and program files into a fresh folder under `target` and skips Windows uninstall registration. It checks the installed hash, shortcuts, reinstall, portable folder protection, downgrade refusal and removal. Before release, test the final installer in a disposable Windows 11 account. Check the Start menu, optional desktop shortcut, launch, in-app update and removal through **Settings → Apps → Installed apps**. Confirm settings survive a reinstall.
+
+### Windows publisher signing
+
+The command above signs Rivet updates only. For Windows Authenticode, install Windows SDK SignTool on PATH and connect the certificate provider. List current-user signing certificates and check the name, expiry and thumbprint of the intended publisher. Use a publicly trusted code-signing certificate. Keep credentials and token approval codes outside the project.
+
+```powershell
+Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Format-Table Subject, NotAfter, Thumbprint
+./scripts/Rivet-Release.ps1 -NotesFile ./RELEASE-NOTES.md -CertificateThumbprint '<40 hex digits>'
+```
+
+The script signs the staged application before generating update signatures and checksums. Inno Setup signs the final installer and its uninstaller. The isolated test installer stays unsigned. SignTool uses SHA-256 and an RFC 3161 timestamp. Both downloads must pass Windows signature, timestamp and publisher checks when a thumbprint is specified. If signing fails, fix the cause and use a fresh output directory. Never sign a finished package in place.
+
+Check the publisher on the downloaded files and the installed uninstaller. [Microsoft’s SmartScreen guidance](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) explains why new files may still trigger warnings.
 
 To preserve a previous unpublished candidate, specify a new output directory with `-Output`. Compare the manifest's `source_commit` with the reviewed Git revision. Distribute only the package built from that revision.
 

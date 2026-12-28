@@ -59,7 +59,13 @@ Open a second tab with Ctrl+T. Press Ctrl+L to type a folder or UNC path. Select
 
 Drag files to another tab or to a list in another Ctrl+N window. Copy is the default. Hold Shift to move and confirm the destination. External file drops into Rivet copy. Dragging out to another application or across independent processes is unsupported. Use the clipboard there.
 
-F2 and New Folder use the address field. Press Enter to apply or Escape to cancel. A batch adds a three-digit number to the base name and retains file extensions. It stops on a conflict and leaves earlier successful changes in place. Properties and Open With act on the first selection. The context menu contains Rivet commands, without third-party Shell extensions. F5 rereads external changes.
+F2 and New Folder use the address field. Press Enter to apply or Escape to cancel. A batch adds a three-digit number to the base name and retains file extensions. It stops on a conflict and leaves earlier successful changes in place.
+
+### File and folder menus
+
+Starting with Rivet 1.0.1, right-click a file or folder, press the Menu key or use **Shift+F10** for the classic Windows Explorer menu. For a ZIP, look for **Extract All** or an installed tool such as **7-Zip**. Commands depend on the selection and installed extensions. Extensions exclusive to the newer Windows 11 menu may be absent. Press **F5** to see changes made by other programs.
+
+For a folder, choose **Open in new Rivet tab**. Right-click empty space for **Paste here**, **New folder** and **Refresh**. Rivet keeps its own commands for This PC, server listings, items selected across different folders and locations where Windows cannot supply a menu.
 
 ## View and preview
 
@@ -128,4 +134,14 @@ A newer stable version adds an **Update** button to the left of Minimise. Open i
 
 Rivet restores tabs, history, filters and window layouts across an update, even when your normal startup uses a locked layout or default tabs. If the new version fails to initialise its windows, the helper attempts to restore the original build and session. Automatic rollback covers startup only. Keep a separate backup for issues discovered later.
 
-In-place updates require a writable local directory and the filename `Rivet.exe`. **View release on GitHub** opens the release page for manual recovery. Each release needs the executable, signed release manifest, root-authorised trust record and their three detached signatures. Missing assets disable automatic installation. The signature authenticates the Windows x64 binary and version to Rivet. Windows may still show an unknown publisher because this build lacks an Authenticode certificate.
+In-place updates require a writable local directory and the filename `Rivet.exe`. **View release on GitHub** opens the release page for manual recovery. Each release needs the executable, signed release manifest, root-authorised trust record and their three detached signatures. Missing assets disable automatic installation. Rivet verifies its own updates separately from Windows publisher signatures.
+
+### Check your download
+
+Open the [official releases](https://github.com/c8h10n4o2-b/Rivet/releases) and select the version you downloaded. Open its **SHA256SUMS.txt**. In PowerShell, run the following command from the folder containing your download. Substitute `Rivet.exe` for the standalone app.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\RivetSetup.exe
+```
+
+Compare the full hash with the entry for that filename. A match checks that the file matches the release. It does not establish publisher identity. If a **Digital Signatures** tab is present under file **Properties**, check the signer and signature details. If the hash differs, a signature is invalid or you are unsure of the source, choose **Don't run**. Keep SmartScreen enabled.

@@ -3,6 +3,10 @@
 #define Logo "..\docs\images\rivet.png"
 
 [Setup]
+#ifdef SignWindows
+SignTool=RivetPublisher
+SignedUninstaller=yes
+#endif
 AppName=Rivet
 AppVersion={#Version}
 AppPublisher=Project Rivet
