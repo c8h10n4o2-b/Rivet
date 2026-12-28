@@ -15,9 +15,11 @@ Use [Download & restart](#updates) in Rivet for future updates. To uninstall, cl
 Choose either option during installation or press **Ctrl+,** in installed Rivet to open **User Preferences**. Under **Windows integration**, tick or clear either box and select **OK**. **Cancel** leaves Windows unchanged. Both options start off and apply only to your Windows account.
 
 - **Open folders and drives in Rivet by default** changes the default action for ordinary file system folders and drives. Try double-clicking a folder on the desktop. Clearing the box restores the previous action wherever Rivet is still the default.
-- **Open Rivet with Win+E** redirects the Windows Explorer launch action. Clear the box to restore the Windows shortcut. If another application has already customised this action, remove that override first.
+- **Open Rivet with Win+E** starts `RivetShortcut.exe` now and at sign-in. This optional helper runs in the background so the shortcut works even with all Rivet windows closed. Clear the box and select **OK** to stop the helper and remove its startup entry.
 
-Windows still runs the desktop, taskbar, special locations such as the Recycle Bin, and Open and Save dialogs. Apps that start Explorer directly can still open Explorer. Windows versions and policies can affect which actions are redirected. If a change is delayed, sign out and back in. Remove any PowerToys **Win+E** remapping before testing.
+The helper uses a Windows keyboard hook to recognise Win+E. It passes other shortcuts through and does not log, store or transmit what you type. If the shortcut stops working, check for `RivetShortcut.exe` in Task Manager, remove competing remappings and turn the option off and back on in Rivet. If it only fails after sign-in, check **Startup apps** in Task Manager. Setup refreshes the helper when you reinstall. In-app updates replace the main executable only.
+
+Windows still runs the desktop, taskbar, special locations such as the Recycle Bin, and Open and Save dialogs. Apps that start Explorer directly can still open Explorer. Windows versions and policies can affect which actions are redirected.
 
 Standalone copies show these options disabled. To launch a standalone copy quickly, pin it to the first position on the taskbar and press **Win+1**.
 

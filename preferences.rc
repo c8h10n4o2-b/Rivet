@@ -24,7 +24,7 @@ BEGIN
     LTEXT "", 124, 18, 200, 232, 12
     GROUPBOX "Windows integration", 130, 9, 219, 252, 45
     CONTROL "Open folders and drives in &Rivet by default", 128, "Button", 0x50010003, 18, 231, 233, 12
-    CONTROL "Open Rivet with &Win+E", 129, "Button", 0x50010003, 18, 246, 233, 12
+    CONTROL "Open Rivet with &Win+E (start helper at sign-in)", 129, "Button", 0x50010003, 18, 246, 233, 12
     GROUPBOX "Preview file types", -1, 269, 6, 252, 258
     GROUPBOX "Multimedia", -1, 9, 267, 512, 57
     // PREVIEW_EXTENSIONS

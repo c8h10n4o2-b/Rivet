@@ -32,7 +32,7 @@ Rivet opens automatically by default. Next time, open **Start**, type **Rivet** 
 
 ### Use Rivet as your everyday file manager
 
-During setup, tick **Open folders and drives in Rivet by default** and **Open Rivet with Win+E**. Both are optional and apply only to your Windows account.
+During setup, tick **Open folders and drives in Rivet by default** or **Open Rivet with Win+E**, or choose both. The Win+E option starts a small shortcut helper now and when you sign in, so the shortcut works with all Rivet windows closed. Both options are off by default and apply only to your Windows account.
 
 To change either choice later, press **Ctrl+,** in Rivet, find **Windows integration** in **User Preferences** and select **OK** after making your changes. [See what changes and how to switch back](docs/GUIDE.md#windows-integration). Windows still handles special locations and file dialogs.
 

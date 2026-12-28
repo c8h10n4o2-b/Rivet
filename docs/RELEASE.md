@@ -28,7 +28,9 @@ The automated installer test checks all four combinations of the optional tasks 
 1. Leave both options off. Check that a desktop folder and Win+E still open Explorer.
 2. In User Preferences, select both and cancel. Verify no change. Enable each separately and confirm the state after restarting Rivet. Check a folder with spaces, a drive root, Win+E, the Recycle Bin and an Open dialog.
 3. Clear both options and verify the earlier actions return. Install with both selected, then turn one off in Preferences and reinstall. Check that setup does not silently turn it on again.
-4. Switch the default to another application and uninstall Rivet. Verify that the new choice survives and remaining Rivet actions are removed. Repeat with a pre-existing Win+E override and confirm Rivet leaves it alone.
+4. With Win+E enabled, close every Rivet window. Check that one `RivetShortcut.exe` remains in Task Manager. Try both Windows keys with E, hold the shortcut, and try plain E and Ctrl+Win+E. Only the exact shortcut should launch Rivet, once per press. Repeat after signing out and back in.
+5. Disable Win+E and verify the helper exits and the **Rivet Win+E** startup entry disappears. Enable it again, change the folder default to another application and uninstall Rivet. Verify that the newer folder choice survives, the helper exits, and Win+E opens Explorer.
+6. For upgrades from the first private installer, verify that setup removes the old Rivet Explorer launch override without enabling the new helper unless selected. Confirm an unrelated override survives.
 
 ## Publication
 

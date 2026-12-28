@@ -55,10 +55,12 @@ ButtonNext=&Install
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 Name: "launch"; Description: "&Open Rivet after installation"
 Name: "folders"; Description: "Open &folders and drives in Rivet by default"; GroupDescription: "Windows integration"; Flags: unchecked
-Name: "wine"; Description: "Open Rivet with &Win+E"; GroupDescription: "Windows integration"; Flags: unchecked
+Name: "wine"; Description: "Open Rivet with &Win+E (run shortcut helper at sign-in)"; GroupDescription: "Windows integration"; Flags: unchecked
 
 [Files]
 Source: "{#Payload}"; DestDir: "{app}"; Flags: replacesameversion
+; A second copy of the verified image keeps the installed app free for in-place updates.
+Source: "{#Payload}"; DestDir: "{app}"; DestName: "RivetShortcut.exe"; Flags: replacesameversion
 
 [Icons]
 Name: "{#StartMenu}\Rivet"; Filename: "{app}\Rivet.exe"; WorkingDir: "{app}"
@@ -68,6 +70,61 @@ Name: "{#Desktop}\Rivet"; Filename: "{app}\Rivet.exe"; WorkingDir: "{app}"; Task
 Filename: "{app}\Rivet.exe"; Flags: nowait skipifsilent; Tasks: launch
 
 [Code]
+#ifndef SmokeTest
+const
+  StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  StartupName = 'Rivet Win+E';
+  StopEvent = 'Local\ProjectRivet.WinE.Stop.1';
+
+function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function SignalEvent(Event: THandle): Boolean;
+  external 'SetEvent@kernel32.dll stdcall';
+function ReleaseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function StopHelper: Boolean;
+var Handle: THandle; I: Integer;
+begin
+  Result := True;
+  for I := 0 to 100 do begin
+    Handle := OpenEvent(2, False, StopEvent);
+    if Handle = 0 then Exit;
+    SignalEvent(Handle);
+    ReleaseHandle(Handle);
+    Sleep(25);
+  end;
+  Result := False;
+end;
+
+function Matches(Key, Name, Expected: String): Boolean;
+var Value: String;
+begin
+  Result := RegQueryStringValue(HKCU, Key, Name, Value) and (Value = Expected);
+end;
+
+function OwnsShortcut: Boolean;
+begin
+  Result := Matches(StartupKey, StartupName, '"' + ExpandConstant('{app}\RivetShortcut.exe') + '" --rivet-win-e');
+end;
+
+// The first private installer used Explorer's launch verb. Only remove our own override.
+procedure RestoreLegacyShortcut;
+var Key, Command: String;
+begin
+  Key := 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}';
+  Command := Key + '\shell\opennewwindow\command';
+  if Matches(Command, '', '"' + ExpandConstant('{app}\Rivet.exe') + '"') then begin
+    if Matches(Command, 'DelegateExecute', '') then RegDeleteValue(HKCU, Command, 'DelegateExecute');
+    RegDeleteValue(HKCU, Command, '');
+    RegDeleteKeyIfEmpty(HKCU, Command);
+    RegDeleteKeyIfEmpty(HKCU, Key + '\shell\opennewwindow');
+    RegDeleteKeyIfEmpty(HKCU, Key + '\shell');
+    RegDeleteKeyIfEmpty(HKCU, Key);
+  end;
+end;
+#endif
+
 procedure EnableAction(Action, Description: String);
 var
   Code: Integer;
@@ -83,22 +140,22 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var WantShortcut: Boolean;
 begin
   if CurStep = ssPostInstall then begin
+    WantShortcut := WizardIsTaskSelected('wine');
+#ifndef SmokeTest
+    RestoreLegacyShortcut;
+    WantShortcut := WantShortcut or OwnsShortcut;
+#endif
     if WizardIsTaskSelected('folders') then EnableAction('folders', 'folders and drives');
-    if WizardIsTaskSelected('wine') then EnableAction('win-e', 'Win+E');
+    if WantShortcut then EnableAction('win-e', 'Win+E');
   end;
 end;
 
 #ifndef SmokeTest
 // Cleanup must also work if the application has already been removed.
 // Mirror the per-user values in src/integration.rs. Never delete a whole tree.
-function Matches(Key, Name, Expected: String): Boolean;
-var Value: String;
-begin
-  Result := RegQueryStringValue(HKCU, Key, Name, Value) and (Value = Expected);
-end;
-
 procedure RestoreFolders(Kind, Launch: String);
 var Base, Verb, Command, Previous: String;
 begin
@@ -120,22 +177,15 @@ begin
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
-var Launch, Key, Command: String;
+var Launch: String;
 begin
   if Step <> usUninstall then Exit;
+  if OwnsShortcut then RegDeleteValue(HKCU, StartupKey, StartupName);
+  StopHelper;
+  RestoreLegacyShortcut;
   Launch := '"' + ExpandConstant('{app}\Rivet.exe') + '"';
   RestoreFolders('Directory', Launch);
   RestoreFolders('Drive', Launch);
-  Key := 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}';
-  Command := Key + '\shell\opennewwindow\command';
-  if Matches(Command, '', Launch) then begin
-    if Matches(Command, 'DelegateExecute', '') then RegDeleteValue(HKCU, Command, 'DelegateExecute');
-    RegDeleteValue(HKCU, Command, '');
-    RegDeleteKeyIfEmpty(HKCU, Command);
-    RegDeleteKeyIfEmpty(HKCU, Key + '\shell\opennewwindow');
-    RegDeleteKeyIfEmpty(HKCU, Key + '\shell');
-    RegDeleteKeyIfEmpty(HKCU, Key);
-  end;
 end;
 #endif
 
@@ -154,4 +204,8 @@ begin
     else if Existing > Incoming then
       Result := 'A newer version of Rivet is already installed.';
   end;
+#ifndef SmokeTest
+  if (Result = '') and OwnsShortcut and not StopHelper then
+    Result := 'Close RivetShortcut.exe before updating Rivet.';
+#endif
 end;

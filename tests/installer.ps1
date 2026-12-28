@@ -5,6 +5,7 @@ param([Parameter(Mandatory)][string]$Lab,[Parameter(Mandatory)][string]$Expected
 $ErrorActionPreference='Stop'
 $app="$Lab\Programs\Rivet"
 $exe="$app\Rivet.exe"
+$helper="$app\RivetShortcut.exe"
 $start="$Lab\Start\Rivet.lnk"
 $desktop="$Lab\Desktop\Rivet.lnk"
 $setup="$Lab\TestSetup.exe"
@@ -16,6 +17,7 @@ function Invoke-SetupTest($File,$Name,$Options='',[switch]$Reject) {
 }
 function Assert-Installed {
     if((Get-FileHash -LiteralPath $exe).Hash -ne $ExpectedHash){throw 'Installed binary differs from signed release.'}
+    if((Get-FileHash -LiteralPath $helper).Hash -ne $ExpectedHash){throw 'Shortcut helper differs from signed release.'}
     if($shell.CreateShortcut($start).TargetPath -ne $exe){throw 'Wrong Start menu shortcut.'}
 }
 $shell=New-Object -ComObject WScript.Shell
@@ -27,6 +29,13 @@ function Assert-Actions($Name,$Expected) {
     if(($requests -join ',') -cne $Expected){ throw "Wrong integration choices for $Name." }
 }
 Assert-Actions 'install' ''
+# The isolated copy has no installation or sign-in entry. It must refuse to listen.
+$probe=Start-Process -FilePath $helper -ArgumentList '--rivet-win-e' -PassThru -WindowStyle Hidden
+if(!$probe.WaitForExit(5000)){
+    $probe.Kill()
+    throw 'Unregistered shortcut helper failed to exit.'
+}
+if($probe.ExitCode -ne 1){throw 'Unexpected exit code from unregistered shortcut helper.'}
 if(Test-Path -LiteralPath $desktop){throw 'Desktop shortcut must be opt-in.'}
 [IO.File]::WriteAllText("$app\keep.txt",'user data')
 Invoke-SetupTest $setup 'folders' '/TASKS=folders'
@@ -49,7 +58,7 @@ $newer=(Get-FileHash -LiteralPath $exe).Hash
 Invoke-SetupTest $setup 'downgrade' -Reject
 if((Get-FileHash -LiteralPath $exe).Hash -ne $newer){throw 'Setup overwrote a newer version.'}
 Invoke-SetupTest "$app\unins000.exe" 'uninstall'
-foreach($file in $exe,$start,$desktop){
+foreach($file in $exe,$helper,$start,$desktop){
     if(Test-Path -LiteralPath $file){throw "Uninstall left $file behind."}
 }
 if([IO.File]::ReadAllText("$app\keep.txt") -cne 'user data'){throw 'Uninstall changed unrelated files.'}

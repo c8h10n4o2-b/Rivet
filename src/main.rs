@@ -14,6 +14,7 @@ mod ops;
 mod preview;
 mod preview_types;
 mod search;
+mod shortcut;
 mod signature;
 mod trust;
 mod ui;

@@ -30,6 +30,16 @@ impl Store for Memory {
 fn app() -> Shell {
     Shell::new(r"C:\Users\Test Account\AppData\Local\Programs\Rivet\Rivet.exe")
 }
+impl Shell {
+    fn update(
+        &self,
+        store: &mut Memory,
+        folders: Option<bool>,
+        win_e: Option<bool>,
+    ) -> io::Result<()> {
+        self.plan(store, folders, win_e)?.apply(|| Ok(()))
+    }
+}
 
 #[test]
 fn independent_actions_preserve_prior_defaults_across_reinstall() {
@@ -51,8 +61,12 @@ fn independent_actions_preserve_prior_defaults_across_reinstall() {
         assert_eq!(s.get(FOLDERS[1], "").unwrap().as_deref(), Some(VERB));
     }
     app.update(&mut s, None, Some(true)).unwrap();
-    assert_eq!(s.get(WIN_E, "").unwrap().as_ref(), Some(&app.launch));
-    assert_eq!(s.get(WIN_E, DELEGATE).unwrap().as_deref(), Some(""));
+    assert_eq!(
+        s.get(RUN, SHORTCUT).unwrap().as_deref(),
+        Some(
+            r#""C:\Users\Test Account\AppData\Local\Programs\Rivet\RivetShortcut.exe" --rivet-win-e"#
+        )
+    );
     app.update(&mut s, Some(false), None).unwrap();
     assert_eq!(
         app.state(&s).unwrap(),
@@ -71,26 +85,36 @@ fn another_file_managers_newer_choice_wins() {
     let app = app();
     app.update(&mut s, Some(true), Some(true)).unwrap();
     s.set(FOLDERS[0], "", Some("other")).unwrap();
-    s.set(WIN_E, "", Some("other.exe")).unwrap();
-    s.set(WIN_E, DELEGATE, Some("other-handler")).unwrap();
+    s.set(RUN, SHORTCUT, Some("other.exe")).unwrap();
     app.update(&mut s, Some(false), Some(false)).unwrap();
     assert_eq!(s.get(FOLDERS[0], "").unwrap().as_deref(), Some("other"));
-    assert_eq!(s.get(WIN_E, "").unwrap().as_deref(), Some("other.exe"));
-    assert_eq!(
-        s.get(WIN_E, DELEGATE).unwrap().as_deref(),
-        Some("other-handler")
-    );
-    assert_eq!(s.values.len(), 3);
+    assert_eq!(s.get(RUN, SHORTCUT).unwrap().as_deref(), Some("other.exe"));
+    assert_eq!(s.values.len(), 2);
 }
 
 #[test]
-fn preexisting_win_e_override_is_left_alone() {
-    for name in ["", DELEGATE] {
-        let mut s = Memory::default();
-        s.set(WIN_E, name, Some("existing")).unwrap();
-        let original = s.values.clone();
-        assert!(app().update(&mut s, Some(true), Some(true)).is_err());
-        assert_eq!(s.values, original);
+fn preexisting_startup_entry_is_left_alone() {
+    let mut s = Memory::default();
+    s.set(RUN, SHORTCUT, Some("existing")).unwrap();
+    let original = s.values.clone();
+    assert!(app().update(&mut s, Some(true), Some(true)).is_err());
+    assert_eq!(s.values, original);
+}
+
+#[test]
+fn helper_error_reverts_all_pending_actions() {
+    let mut s = Memory::default();
+    for enable in [true, false] {
+        if !enable {
+            app().update(&mut s, Some(true), Some(true)).unwrap();
+        }
+        let before = s.values.clone();
+        let result = app()
+            .plan(&mut s, Some(enable), Some(enable))
+            .unwrap()
+            .apply(|| Err(io::Error::other("helper unavailable")));
+        assert!(result.is_err());
+        assert_eq!(s.values, before);
     }
 }
 
@@ -104,11 +128,11 @@ fn rollback_each_failed_write_in_both_directions() {
             app.update(&mut s, Some(true), Some(true)).unwrap();
         }
         let original = s.values.clone();
-        for pos in 1..=10 {
+        for pos in 1..=9 {
             s.writes = 0;
             s.fail_on = Some(pos);
             let result = app.update(&mut s, Some(enable), Some(enable));
-            if pos == 10 {
+            if pos == 9 {
                 result.unwrap();
                 break;
             }

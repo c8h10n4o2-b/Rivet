@@ -7,7 +7,7 @@ use crate::model::wide;
 mod tests;
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -25,9 +25,9 @@ const FOLDERS: [&str; 2] = [
 const VERB: &str = "ProjectRivet.Open";
 const LABEL: &str = "Open in Rivet";
 const PREVIOUS: &str = "PreviousVerb";
-// Explorer's 'open new window' shell action. Do not change the COM server or keyboard settings.
-const WIN_E: &str =
-    r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const SHORTCUT: &str = "Rivet Win+E";
+const HELPER: &str = "RivetShortcut.exe";
 const DELEGATE: &str = "DelegateExecute";
 
 trait Store {
@@ -100,7 +100,7 @@ impl Store for User {
     }
 
     fn prune(&self, key: &str) {
-        // Empty per-user CLSID keys can still mask the machine's Explorer action.
+        // Only remove an empty key created for Rivet's own folder verb.
         let key = wide(key);
         unsafe {
             let mut handle = null_mut();
@@ -156,34 +156,38 @@ impl<S: Store> Plan<'_, S> {
         }
         Ok(())
     }
-    fn apply(self) -> io::Result<()> {
-        for (n, edit) in self.edits.iter().enumerate() {
-            let write = self.store.get(&edit.key, edit.name).and_then(|value| {
-                if value != edit.before {
-                    return Err(conflict());
-                }
-                self.store.set(&edit.key, edit.name, edit.after.as_deref())
-            });
-            if let Err(err) = write {
-                for prev in self.edits[..n].iter().rev() {
-                    if self
-                        .store
-                        .get(&prev.key, prev.name)
-                        .is_ok_and(|v| v == prev.after)
-                    {
-                        let _ = self.store.set(&prev.key, prev.name, prev.before.as_deref());
+    fn apply(self, commit: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let mut applied = 0;
+        let result = self
+            .edits
+            .iter()
+            .try_for_each(|edit| {
+                self.store.get(&edit.key, edit.name).and_then(|value| {
+                    if value != edit.before {
+                        return Err(conflict());
                     }
+                    self.store
+                        .set(&edit.key, edit.name, edit.after.as_deref())?;
+                    applied += 1;
+                    Ok(())
+                })
+            })
+            .and_then(|_| commit());
+        if result.is_err() {
+            for prev in self.edits[..applied].iter().rev() {
+                if self
+                    .store
+                    .get(&prev.key, prev.name)
+                    .is_ok_and(|v| v == prev.after)
+                {
+                    let _ = self.store.set(&prev.key, prev.name, prev.before.as_deref());
                 }
-                for k in &self.cleanup {
-                    self.store.prune(k);
-                }
-                return Err(err);
             }
         }
         for k in &self.cleanup {
             self.store.prune(k);
         }
-        Ok(())
+        result
     }
 }
 fn conflict() -> io::Error {
@@ -200,7 +204,8 @@ pub struct Options {
 }
 
 pub struct Shell {
-    launch: String,
+    helper: PathBuf,
+    startup: String,
     browse: String,
 }
 impl Shell {
@@ -209,13 +214,27 @@ impl Shell {
         // Quoting a bare drive root as "C:\" escapes the closing quote in argv.
         // A final dot keeps the closing quote intact for roots and other paths.
         let browse = format!(r#"{launch} "%1\.""#);
-        Self { launch, browse }
+        let helper = Path::new(exe).with_file_name(HELPER);
+        let startup = format!(r#""{}" --rivet-win-e"#, helper.display());
+        Self {
+            helper,
+            startup,
+            browse,
+        }
     }
     pub fn installed() -> Option<Self> {
+        Self::from_installation(false)
+    }
+    fn from_installation(helper: bool) -> Option<Self> {
         let exe = std::env::current_exe().ok()?;
         let location = User.get(UNINSTALL, "InstallLocation").ok()??;
         let installed = Path::new(&location).join("Rivet.exe");
-        if installed.canonicalize().ok()? != exe.canonicalize().ok()? {
+        let expected = if helper {
+            installed.with_file_name(HELPER)
+        } else {
+            installed.clone()
+        };
+        if expected.canonicalize().ok()? != exe.canonicalize().ok()? {
             return None;
         }
         Some(Self::new(installed.to_str()?))
@@ -229,19 +248,19 @@ impl Shell {
         }
         Ok(Options {
             folders,
-            win_e: store.get(WIN_E, "")?.as_ref() == Some(&self.launch),
+            win_e: store.get(RUN, SHORTCUT)?.as_ref() == Some(&self.startup),
         })
     }
     pub fn options(&self) -> io::Result<Options> {
         self.state(&User)
     }
 
-    fn update(
+    fn plan<'a, S: Store>(
         &self,
-        store: &mut impl Store,
+        store: &'a mut S,
         folders: Option<bool>,
         win_e: Option<bool>,
-    ) -> io::Result<()> {
+    ) -> io::Result<Plan<'a, S>> {
         let mut plan = Plan {
             store,
             edits: Vec::new(),
@@ -286,46 +305,52 @@ impl Shell {
             }
         }
         if let Some(enable) = win_e {
-            let command = plan.store.get(WIN_E, "")?;
-            let delegate = plan.store.get(WIN_E, DELEGATE)?;
+            let command = plan.store.get(RUN, SHORTCUT)?;
             if enable {
-                if command.as_ref() != Some(&self.launch)
-                    && (command.is_some() || delegate.is_some())
-                    || delegate.as_deref().is_some_and(|d| !d.is_empty())
-                {
+                if command.as_ref().is_some_and(|s| s != &self.startup) {
                     return Err(conflict());
                 }
-                plan.change(WIN_E, "", Some(&self.launch))?;
-                plan.change(WIN_E, DELEGATE, Some(""))?;
-            } else if command.as_ref() == Some(&self.launch) {
-                if delegate.as_deref() == Some("") {
-                    plan.change(WIN_E, DELEGATE, None)?;
+                if self.startup.encode_utf16().count() > 260 {
+                    return Err(io::Error::other(
+                        "The installation path is too long for Windows startup.",
+                    ));
                 }
-                plan.change(WIN_E, "", None)?;
-            }
-            if enable || command.as_ref() == Some(&self.launch) {
-                let mut k = WIN_E;
-                for _ in 0..4 {
-                    plan.cleanup.push(k.to_owned());
-                    k = k.rsplit_once('\\').unwrap().0;
-                }
+                plan.change(RUN, SHORTCUT, Some(&self.startup))?;
+            } else if command.as_ref() == Some(&self.startup) {
+                plan.change(RUN, SHORTCUT, None)?;
             }
         }
-        plan.apply()
+        Ok(plan)
     }
     pub fn apply(&self, folders: Option<bool>, win_e: Option<bool>) -> io::Result<()> {
-        let result = self.update(&mut User, folders, win_e);
-        unsafe {
-            SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_FLUSHNOWAIT, null(), null());
+        self.plan(&mut User, folders, win_e)?
+            .apply(|| match win_e {
+                Some(true) => crate::shortcut::start(&self.helper),
+                Some(false) => crate::shortcut::stop(),
+                None => Ok(()),
+            })?;
+        if folders.is_some() {
+            unsafe {
+                SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_FLUSHNOWAIT, null(), null());
+            }
         }
-        result
+        Ok(())
     }
 }
 
 // Called synchronously by Setup. No arbitrary executable, path or key is accepted.
 pub fn dispatch() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--rivet-shell")) {
+    let first = args.next();
+    if first.as_deref() == Some(std::ffi::OsStr::new("--rivet-win-e")) {
+        let launched = Shell::from_installation(true).is_some_and(|shell| {
+            args.next().is_none()
+                && User.get(RUN, SHORTCUT).ok().flatten().as_ref() == Some(&shell.startup)
+                && crate::shortcut::run(shell.helper.with_file_name("Rivet.exe")).is_ok()
+        });
+        std::process::exit(if launched { 0 } else { 1 });
+    }
+    if first.as_deref() != Some(std::ffi::OsStr::new("--rivet-shell")) {
         return;
     }
     let action = args.next();
